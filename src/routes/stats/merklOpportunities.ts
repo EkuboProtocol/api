@@ -42,6 +42,12 @@ function upstreamError(): StatusError {
   );
 }
 
+class MerklHttpError extends Error {
+  constructor(status: number, path: string) {
+    super(`Merkl HTTP ${status} for ${path}`);
+  }
+}
+
 async function getMerkl<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -51,7 +57,7 @@ async function getMerkl<T>(
     signal,
     redirect: "error",
   });
-  if (!response.ok) throw upstreamError();
+  if (!response.ok) throw new MerklHttpError(response.status, path);
   return schema.parse(await response.json());
 }
 
@@ -137,7 +143,16 @@ export async function discoverMerklPools(): Promise<MerklPool[]> {
       for (const pool of resolved) if (pool) pools.push(pool);
     }
     return pools;
-  } catch {
+  } catch (error) {
+    // Log only upstream status or exception class, not upstream response data.
+    console.warn(
+      "Merkl discovery failed",
+      error instanceof MerklHttpError
+        ? error.message
+        : error instanceof Error
+          ? error.name
+          : "Unknown error",
+    );
     throw upstreamError();
   }
 }
