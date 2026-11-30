@@ -55,7 +55,8 @@ async function getMerkl<T>(
 ) {
   const response = await fetch(`${MERKL_API}${path}`, {
     signal,
-    redirect: "error",
+    // Workers support manual redirects, but not redirect: "error".
+    redirect: "manual",
   });
   if (!response.ok) throw new MerklHttpError(response.status, path);
   return schema.parse(await response.json());
