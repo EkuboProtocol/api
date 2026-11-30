@@ -28,6 +28,7 @@ import {
   GetPairTopPositions,
   ListPairEvents,
 } from "./routes/stats/pair";
+import { GetMerklNativeApr } from "./routes/stats/merklNativeApr";
 import { GetPoolKey, GetPoolLiquidity } from "./routes/state";
 import { GetPoolKeyById, ListPoolKeys } from "./routes/state/poolKeys";
 import {
@@ -103,6 +104,7 @@ const routes: readonly ApiRoute[] = [
   GetPairInfoVolume,
   GetPairInfoVolumeChart,
   GetPairInfoPools,
+  GetMerklNativeApr,
   GetTokenUsdPriceHistory,
   GetTokenNetFlow,
   GetPairPriceHistory,

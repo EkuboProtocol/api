@@ -3791,6 +3791,80 @@
         }
       }
     },
+    "/merkl/native-apr": {
+      "get": {
+        "tags": [
+          "Stats"
+        ],
+        "summary": "Get Ekubo fee APR for live Merkl opportunities",
+        "description": "Annualizes indexed trailing 24-hour pool fees over USD market depth (full TVL on Robinhood Chain). Excludes Merkl incentives. Omits opportunities without a verified pool, both token prices, or positive liquidity.",
+        "operationId": "get_GetMerklNativeApr",
+        "responses": {
+          "200": {
+            "description": "Ekubo fee APR by Merkl opportunity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string",
+                        "enum": [
+                          "Ekubo Fee APR"
+                        ]
+                      },
+                      "opportunityId": {
+                        "type": "string",
+                        "pattern": "^\\d+$",
+                        "description": "Merkl's internal opportunity ID, as a decimal string"
+                      },
+                      "timestamp": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Calculation time in Unix seconds"
+                      },
+                      "value": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "APR in percentage points (5.5 means 5.5%)"
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "opportunityId",
+                      "timestamp",
+                      "value"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/tokens/{chainId}/{tokenAddress}/price-history": {
       "get": {
         "tags": [
