@@ -1,5 +1,6 @@
 import { Env } from "./env";
 import { UNCACHED_IDENTITY_PREFIX } from "./routes/identity";
+import { MERKL_NATIVE_APR_PATH } from "./routes/stats/merklNativeApr";
 import { notModified, withEtag } from "./shared/etag";
 import {
   fromStoredResponse,
@@ -108,7 +109,11 @@ function getCacheKey(request: Request): URL | null {
     return null;
   }
 
-  return normalizeRequestForCache(request);
+  const key = normalizeRequestForCache(request);
+  // The feed has no inputs. Ignore tracking parameters rather than re-running
+  // the upstream discovery and pool reads for each query string.
+  if (key.pathname === MERKL_NATIVE_APR_PATH) key.search = "";
+  return key;
 }
 
 function preflight(request: Request): Response | null {

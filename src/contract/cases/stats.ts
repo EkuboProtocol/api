@@ -1,4 +1,6 @@
+import { spyOn } from "bun:test";
 import { ContractCase, QueryResult, stubQuery, stubTokens } from "../harness";
+import { fullPoolId, mockMerkl } from "../merklFixture";
 import {
   CORE,
   CORE_DECIMAL,
@@ -59,7 +61,9 @@ const pricedTokens: QueryResult<"listPricedErc20Tokens"> = [
 
 type PoolStatsRow = QueryResult<"getTopPools">[number];
 
-const poolStatsRow = (overrides: Partial<PoolStatsRow> = {}): PoolStatsRow => ({
+export const poolStatsRow = (
+  overrides: Partial<PoolStatsRow> = {},
+): PoolStatsRow => ({
   pool_id: "73786976294838206464",
   fee: "55340232221128654",
   tick_spacing: 5982,
@@ -185,6 +189,17 @@ const topPositionRows: TopPositionRow[] = [
 ];
 
 export const statsCases: ContractCase[] = [
+  {
+    operation: "/merkl/native-apr",
+    request: "/merkl/native-apr",
+    stub: () => {
+      spyOn(globalThis, "fetch").mockImplementation(mockMerkl as typeof fetch);
+      stubQuery("getTopPools", [
+        poolStatsRow({ pool_id: BigInt(fullPoolId).toString() }),
+      ]);
+      stubQuery("getErc20TokensByIds", pairTokens);
+    },
+  },
   {
     operation: "/overview/pairs",
     request: "/overview/pairs?chainId=1",
