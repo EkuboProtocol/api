@@ -11,7 +11,7 @@
     "cf": "1.0.0-rc.2",
     "hono": "4.13.23",
     "oxfmt": "0.80.0",
-    "oxlint": "1.94.0",
+    "oxlint": "1.96.0",
     "oxlint-tsgolint": "^7.0.2006",
     "postgres": "^3.4.9",
     "starknet": "^10.8.0",
