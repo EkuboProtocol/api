@@ -9,6 +9,11 @@ import {
   queryVolumeChartRows,
   type ChartSeriesRequest,
 } from "./routes/stats/chartSeriesQueries";
+import {
+  LaunchQueries,
+  type LaunchListOptions,
+  type LaunchReadOptions,
+} from "./routes/launches/queries";
 
 type PositionHistoryRow = Awaited<
   ReturnType<Queries["getPositionHistory"]>
@@ -210,6 +215,26 @@ export class Queries {
 
   constructor(sql: Sql<{ bigint: bigint }>) {
     this.sql = sql;
+  }
+
+  public readZeroSeedList(input: LaunchListOptions) {
+    return new LaunchQueries(this.sql).list(input);
+  }
+
+  public readZeroSeedDetail(chainId: bigint, poolId: bigint) {
+    return new LaunchQueries(this.sql).detail(chainId, poolId);
+  }
+
+  public readZeroSeedSwaps(input: LaunchReadOptions & { poolId: bigint }) {
+    return new LaunchQueries(this.sql).swaps(input);
+  }
+
+  public readZeroSeedClaims(input: LaunchReadOptions & { poolId: bigint }) {
+    return new LaunchQueries(this.sql).claims(input);
+  }
+
+  public readZeroSeedOwners(input: LaunchReadOptions & { poolId: bigint }) {
+    return new LaunchQueries(this.sql).owners(input);
   }
 
   public async listErc20Tokens({
