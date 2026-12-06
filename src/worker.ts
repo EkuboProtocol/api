@@ -1,5 +1,6 @@
 import { Env } from "./env";
 import { UNCACHED_IDENTITY_PREFIX } from "./routes/identity";
+import { alignPairPriceRange } from "./routes/prices/historyRange";
 import { MERKL_NATIVE_APR_PATH } from "./routes/stats/merklNativeApr";
 import { notModified, withEtag } from "./shared/etag";
 import {
@@ -179,10 +180,22 @@ function refreshInBackground(
   if (refresh) ctx.waitUntil(refresh);
 }
 
+// Rewrites a request whose parameters can be widened to a shared, cacheable
+// form before both the cache lookup and the handler see it, so the cached
+// response always matches its key.
+function canonicalRequest(request: Request): Request {
+  if (request.method !== "GET") return request;
+  const url = new URL(request.url);
+  const aligned = alignPairPriceRange(url);
+  return aligned === url ? request : new Request(aligned, request);
+}
+
 export const createWorker = (app: App) => ({
-  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
-    const preflightResponse = preflight(request);
+  fetch: async (incoming: Request, env: Env, ctx: ExecutionContext) => {
+    const preflightResponse = preflight(incoming);
     if (preflightResponse) return preflightResponse;
+
+    const request = canonicalRequest(incoming);
 
     const cacheKey = getCacheKey(request);
     // check cache hits for request

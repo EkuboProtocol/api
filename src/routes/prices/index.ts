@@ -19,6 +19,10 @@ import {
   StatusError,
 } from "../../shared/errors";
 import { getTokenByAddress } from "../meta/tokens";
+import {
+  MAX_HISTORY_DURATION_SECONDS,
+  MAX_HISTORY_POINTS,
+} from "./historyRange";
 
 const PriceHistoryPointType = z.object({
   start: z.union([z.string(), z.date()]),
@@ -70,9 +74,6 @@ const GetTokenUsdPriceHistoryResponseType = z.object({
   data: z.array(TokenUsdPriceHistoryPointType),
 });
 
-const MAX_HISTORY_POINTS = 120;
-const MAX_HISTORY_DURATION_SECONDS = 30 * 86_400;
-
 const DEFAULT_TOKEN_PRICE_HISTORY_INTERVAL_SECONDS = 15 * 60;
 const DEFAULT_TOKEN_PRICE_HISTORY_DURATION_SECONDS = 24 * 60 * 60;
 const MAX_TOKEN_PRICE_HISTORY_POINTS = 120;
@@ -86,6 +87,9 @@ const DEFAULT_HISTORY_POINT_COUNT = 60;
 
 const DEFAULT_PAIR_PRICE_HISTORY_INTERVAL_SECONDS = 1_800;
 const DEFAULT_POOL_PRICE_HISTORY_INTERVAL_SECONDS = 300;
+
+const PAIR_RANGE_ALIGNMENT_DESCRIPTION =
+  "When both `start` and `end` are given, the range is widened to whole intervals (counted from 2000-01-01 UTC), so the first and last buckets are complete and the response's `start` and `end` report the widened range.";
 
 const DEFAULT_END_DESCRIPTION = "; defaults to now";
 const DEFAULT_START_DESCRIPTION = `; defaults to ${DEFAULT_HISTORY_POINT_COUNT} intervals before end`;
@@ -288,7 +292,9 @@ export const GetPairPriceHistory = defineRoute(
     path: "/price/{chainId}/{baseToken}/{quoteToken}/history",
     tags: ["Prices"],
     summary: "Get price history",
-    description: "Get the VWAP-based price history for the given pair",
+    description:
+      "Get the VWAP-based price history for the given pair. " +
+      PAIR_RANGE_ALIGNMENT_DESCRIPTION,
     operationId: "get_GetPairPriceHistory",
     request: {
       params: z.object({
@@ -480,7 +486,8 @@ export const GetPairOhlcHistory = defineRoute(
       "dust swaps are excluded so a negligible trade cannot set a candle's open or close. Buckets in which nothing " +
       "traded are omitted rather than carried forward, so every candle returned describes real trading. Prices are " +
       "expressed in the quote token's smallest unit per the base token's smallest unit, so a client holding the two " +
-      "token decimals must scale them for display.",
+      "token decimals must scale them for display. " +
+      PAIR_RANGE_ALIGNMENT_DESCRIPTION,
     operationId: "get_GetPairOhlcHistory",
     request: {
       params: z.object({
