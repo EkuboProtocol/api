@@ -4203,7 +4203,7 @@
           "Prices"
         ],
         "summary": "Get price history",
-        "description": "Get the VWAP-based price history for the given pair",
+        "description": "Get the VWAP-based price history for the given pair. When both `start` and `end` are given, the range is widened to whole intervals (counted from 2000-01-01 UTC), so the first and last buckets are complete and the response's `start` and `end` report the widened range.",
         "operationId": "get_GetPairPriceHistory",
         "parameters": [
           {
@@ -4419,7 +4419,7 @@
           "Prices"
         ],
         "summary": "Get pair OHLC price history",
-        "description": "Returns open, high, low, close and volume candles for a pair, aggregated across every pool of that pair. Prices are the prices swaps actually executed at, so the four values carry their traditional meaning, and dust swaps are excluded so a negligible trade cannot set a candle's open or close. Buckets in which nothing traded are omitted rather than carried forward, so every candle returned describes real trading. Prices are expressed in the quote token's smallest unit per the base token's smallest unit, so a client holding the two token decimals must scale them for display.",
+        "description": "Returns open, high, low, close and volume candles for a pair, aggregated across every pool of that pair. Prices are the prices swaps actually executed at, so the four values carry their traditional meaning, and dust swaps are excluded so a negligible trade cannot set a candle's open or close. Buckets in which nothing traded are omitted rather than carried forward, so every candle returned describes real trading. Prices are expressed in the quote token's smallest unit per the base token's smallest unit, so a client holding the two token decimals must scale them for display. When both `start` and `end` are given, the range is widened to whole intervals (counted from 2000-01-01 UTC), so the first and last buckets are complete and the response's `start` and `end` report the widened range.",
         "operationId": "get_GetPairOhlcHistory",
         "parameters": [
           {

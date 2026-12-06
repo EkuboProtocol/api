@@ -126,6 +126,41 @@ describe("worker cache key", () => {
   });
 });
 
+describe("worker pair price ranges", () => {
+  beforeEach(() => {
+    entries.clear();
+    computed = 0;
+    setSystemTime(new Date("2026-10-06T00:00:00Z"));
+  });
+
+  it("serves rolling windows from one aligned cache entry", async () => {
+    const seen: string[] = [];
+    const recording = createWorker({
+      fetch: (request: Request) => {
+        seen.push(new URL(request.url).search);
+        return app.fetch();
+      },
+    });
+    const ctx = {
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+    const history = "https://api.test/price/1/0x1/0x2/history";
+    for (const offset of [0, 1, 2]) {
+      const response = await recording.fetch(
+        new Request(
+          `${history}?interval=3600&start=${1796202638 + offset}&end=${1796548238 + offset}`,
+        ),
+        {} as Env,
+        ctx,
+      );
+      expect(await body(response)).toEqual({ version: 1 });
+    }
+    expect(computed).toBe(1);
+    expect(seen).toEqual(["?interval=3600&start=1796202000&end=1796551200"]);
+  });
+});
+
 describe("worker cache key for unlisted parameters", () => {
   beforeEach(() => {
     entries.clear();
