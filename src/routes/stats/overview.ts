@@ -523,12 +523,11 @@ export const GetOverviewTvl = defineRoute(
       new Date(timestamp - 1000 * 60 * 60 * 24),
     );
 
-    const [tvlByToken, rawTvlDeltaByTokenByDate, pricedTokens] =
-      await Promise.all([
-        queries.getTvlByToken(chainId),
-        queries.getOverviewTvlDeltas(chainId, thirtyDaysAgo),
-        queries.listPricedErc20Tokens(chainId),
-      ]);
+    const {
+      balances: tvlByToken,
+      deltas: rawTvlDeltaByTokenByDate,
+      prices: pricedTokens,
+    } = await queries.getOverviewTvlBundle(chainId, thirtyDaysAgo);
 
     const tvlDeltaByTokenByDate = rawTvlDeltaByTokenByDate.map((row) =>
       normalizeTvlDeltaRow(row as TvlDeltaRow),
@@ -592,13 +591,16 @@ export const GetOverviewTvlChart = defineRoute(
     );
     const queries = await createQueries(c.env);
 
-    const [rows, tvlByToken, rawTvlDeltaByTokenByDate, pricedTokens] =
-      await Promise.all([
-        queries.getTvlChartRows(request),
-        queries.getTvlByToken(chainId),
-        queries.getOverviewTvlDeltas(chainId, new Date(tvlDeltaDate)),
-        queries.listPricedErc20Tokens(chainId),
-      ]);
+    const {
+      rows,
+      balances: tvlByToken,
+      deltas: rawTvlDeltaByTokenByDate,
+      prices: pricedTokens,
+    } = await queries.getOverviewTvlBundle(
+      chainId,
+      new Date(tvlDeltaDate),
+      request,
+    );
 
     const totalsByChain = tvlTotalsByChain(
       tvlByToken,

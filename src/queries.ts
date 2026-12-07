@@ -1829,6 +1829,72 @@ ORDER BY event_id DESC
     `;
   }
 
+  // One statement and one snapshot for the chart, balances and headline totals.
+  public async getOverviewTvlBundle(
+    chainId: bigint | null,
+    after: Date,
+    chart?: ChartSeriesRequest,
+  ) {
+    const [{ balances, deltas, prices, rows }] = await this.sql<
+      {
+        balances: { chain_id: string; token: string; balance: string }[];
+        deltas: {
+          chain_id: string;
+          token: string;
+          date: string;
+          delta: string;
+        }[];
+        prices: {
+          chain_id: string;
+          token_address: string;
+          token_decimals: number;
+          usd_price: string | number;
+        }[];
+        rows: (Omit<
+          import("./routes/stats/chartSeriesQueries").ChartSeriesRow,
+          "chain_id"
+        > & { chain_id: string })[];
+      }[]
+    >`
+      WITH balances AS MATERIALIZED (${this.getTvlByToken(chainId)}),
+      deltas AS MATERIALIZED (${this.getOverviewTvlDeltas(chainId, after)}),
+      keys AS (SELECT chain_id, token FROM balances UNION SELECT chain_id, token FROM deltas)
+      SELECT
+        (SELECT COALESCE(json_agg(b), '[]') FROM (SELECT chain_id::text, token::text, balance::text FROM balances) b) AS balances,
+        (SELECT COALESCE(json_agg(d), '[]') FROM (SELECT chain_id::text, token::text, date, delta::text FROM deltas) d) AS deltas,
+        (SELECT COALESCE(json_agg(p), '[]') FROM (
+          SELECT k.chain_id::text, k.token::text AS token_address, t.token_decimals, p.value AS usd_price
+          FROM keys k
+          JOIN erc20_tokens t ON t.chain_id = k.chain_id AND t.token_address = k.token
+          JOIN erc20_tokens_latest_price p ON p.chain_id = k.chain_id AND p.token_address = k.token
+        ) p) AS prices,
+        ${
+          chart
+            ? this.sql`(SELECT COALESCE(json_agg(c), '[]') FROM (
+          SELECT chain_id::text, symbol, ui_multiplier, rank, date, usd, amount
+          FROM (${this.getTvlChartRows(chart)}) q
+        ) c)`
+            : this.sql`'[]'::json`
+        } AS rows
+    `;
+    const decode = <T extends { chain_id: string }>({
+      chain_id,
+      ...row
+    }: T) => ({
+      ...row,
+      chain_id: BigInt(chain_id),
+    });
+    return {
+      balances: balances.map(decode),
+      deltas: deltas.map((row) => ({
+        ...decode(row),
+        date: new Date(row.date).toISOString(),
+      })),
+      prices: prices.map(decode),
+      rows: rows.map(decode),
+    };
+  }
+
   public getOverviewTvlDeltas(chainId: bigint | null, after: Date) {
     return queryOverviewTvlDeltas(this.sql, chainId, after);
   }
