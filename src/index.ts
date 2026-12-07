@@ -1,4 +1,4 @@
-import { app } from "./router";
+import { app, routeQueryParams } from "./router";
 import { createWorker } from "./worker";
 
-export default createWorker(app);
+export default createWorker(app, routeQueryParams);
