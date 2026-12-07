@@ -3458,47 +3458,114 @@ ORDER BY vv.vote_weight::NUMERIC DESC NULLS LAST, vv.voter NULLS LAST
         stableswap_amplification: string | null;
       }[]
     >`
-      SELECT nfp.chain_id,
-             nfp.nft_address,
+      -- Drives from the filtered pools' open positions and looks up the NFT of
+      -- each, in liquidity order, until the limit is reached. Joining through
+      -- nonfungible_token_positions_view instead makes the planner compute the
+      -- position salt of every NFT on the chain (2.3M on Starknet) and sort
+      -- them on disk, 13 s on a busy Starknet pair.
+      WITH candidates AS (
+        SELECT pk.pool_key_id,
+               pk.chain_id,
+               pc.locker,
+               pc.salt,
+               pc.lower_bound,
+               pc.upper_bound,
+               pc.liquidity
+        FROM pool_keys pk
+                 JOIN position_current_liquidity pc USING (pool_key_id)
+        WHERE pk.chain_id = ${chainId}
+          AND ${pairCondition}
+          AND ${coreAddressCondition}
+          AND ${poolIdCondition}
+          AND pc.liquidity != 0
+      ),
+      -- The salt of a bit_mod NFT cannot be inverted to its token id, so the
+      -- salts of the chain's NFTs of those lockers are computed once and
+      -- hash-joined. Only EVM chains have such lockers, with far fewer NFTs.
+      bit_mod_nfts AS MATERIALIZED (
+        SELECT m.locker,
+               n.nft_address,
+               n.token_id,
+               n.current_owner,
+               nft_token_salt(m.token_id_transform, n.token_id) AS salt
+        FROM nft_locker_mappings m
+                 JOIN nonfungible_token_owners n
+                      ON n.chain_id = m.chain_id AND n.nft_address = m.nft_address
+        WHERE m.chain_id = ${chainId}
+          AND m.token_id_transform ? 'bit_mod'
+          AND m.locker IN (SELECT locker FROM candidates)
+      ),
+      ranked AS (
+        SELECT c.*,
+               b.nft_address   AS bit_mod_nft_address,
+               b.token_id      AS bit_mod_token_id,
+               b.current_owner AS bit_mod_owner
+        FROM candidates c
+                 LEFT JOIN bit_mod_nfts b ON b.locker = c.locker AND b.salt = c.salt
+        ORDER BY c.liquidity DESC
+      )
+      SELECT r.chain_id,
+             nft.nft_address,
              pk.core_address,
-             COALESCE(nlm.locker, nfp.nft_address) AS positions_address,
-             nfp.current_owner AS owner,
-             nfp.token_id,
+             r.locker          AS positions_address,
+             nft.current_owner AS owner,
+             nft.token_id,
              pk.token0,
              pk.token1,
              pk.fee,
              pk.tick_spacing,
-             pk.pool_extension                      AS "extension",
-             nfp.lower_bound,
-             nfp.upper_bound,
-             nfp.liquidity,
+             pk.pool_extension AS "extension",
+             r.lower_bound,
+             r.upper_bound,
+             r.liquidity,
              mint.minted_timestamp,
-             ps.sqrt_ratio AS pool_state_sqrt_ratio,
-             ps.tick       AS pool_state_tick,
-             ps.liquidity  AS pool_state_liquidity,
+             ps.sqrt_ratio     AS pool_state_sqrt_ratio,
+             ps.tick           AS pool_state_tick,
+             ps.liquidity      AS pool_state_liquidity,
              pk.stableswap_center_tick,
              pk.stableswap_amplification
-      FROM nonfungible_token_positions_view AS nfp
-               LEFT JOIN nft_locker_mappings nlm USING (chain_id, nft_address)
-               JOIN pool_keys pk USING (pool_key_id)
+      FROM ranked r
+               -- The NFTs of a position, as nonfungible_token_positions_view
+               -- matches them: an NFT whose token id is the salt is looked up
+               -- by key, under each NFT address that maps to the locker, or
+               -- the locker itself when it is an unmapped NFT address.
+               CROSS JOIN LATERAL (
+        SELECT r.bit_mod_nft_address AS nft_address,
+               r.bit_mod_token_id    AS token_id,
+               r.bit_mod_owner       AS current_owner
+        WHERE r.bit_mod_nft_address IS NOT NULL
+        UNION ALL
+        SELECT n.nft_address, n.token_id, n.current_owner
+        FROM (SELECT m.nft_address
+              FROM nft_locker_mappings m
+              WHERE m.chain_id = r.chain_id
+                AND m.locker = r.locker
+                AND NOT COALESCE(m.token_id_transform ? 'bit_mod', FALSE)
+              UNION ALL
+              SELECT r.locker
+              WHERE NOT EXISTS (SELECT 1
+                                FROM nft_locker_mappings m
+                                WHERE m.chain_id = r.chain_id
+                                  AND m.nft_address = r.locker)) a
+                 JOIN nonfungible_token_owners n
+                      ON n.chain_id = r.chain_id
+                          AND n.nft_address = a.nft_address
+                          AND n.token_id = r.salt
+      ) nft
                LEFT JOIN LATERAL (
         SELECT b.block_time AS minted_timestamp
-        FROM nonfungible_token_transfers nft
+        FROM nonfungible_token_transfers t
                  JOIN blocks b USING (chain_id, block_number)
-        WHERE nft.chain_id = nfp.chain_id
-          AND nft.emitter = nfp.nft_address
-          AND nft.token_id = nfp.token_id
-          AND nft.from_address = 0
-        ORDER BY nft.event_id
+        WHERE t.chain_id = r.chain_id
+          AND t.emitter = nft.nft_address
+          AND t.token_id = nft.token_id
+          AND t.from_address = 0
+        ORDER BY t.event_id
         LIMIT 1
       ) mint ON TRUE
-               LEFT JOIN pool_states ps ON pk.pool_key_id = ps.pool_key_id
-      WHERE nfp.chain_id = ${chainId}
-        AND ${pairCondition}
-        AND nfp.liquidity != 0
-        AND ${coreAddressCondition}
-        AND ${poolIdCondition}
-      ORDER BY nfp.liquidity DESC
+               JOIN pool_keys pk ON pk.pool_key_id = r.pool_key_id
+               LEFT JOIN pool_states ps ON ps.pool_key_id = r.pool_key_id
+      ORDER BY r.liquidity DESC
       LIMIT ${limit};
     `;
   }
