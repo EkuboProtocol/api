@@ -464,12 +464,8 @@ export const GetOverviewVolume = defineRoute(
 
     const [rawVolumeByToken_24h, volumeByTokenByDate, pricedTokens] =
       await Promise.all([
-        queries.getTotalVolume({
-          chainId,
-          since: twentyFourHoursAgo,
-          minVolumeUsd: 1000,
-        }),
-        queries.getVolumeByTokenByDate(chainId, thirtyDaysAgo),
+        queries.getOverviewRollingVolume(chainId, twentyFourHoursAgo),
+        queries.getOverviewDailyVolume(chainId, thirtyDaysAgo),
         queries.listPricedErc20Tokens(chainId),
       ]);
 
@@ -530,7 +526,7 @@ export const GetOverviewTvl = defineRoute(
     const [tvlByToken, rawTvlDeltaByTokenByDate, pricedTokens] =
       await Promise.all([
         queries.getTvlByToken(chainId),
-        queries.getTvlDeltaByTokenByDate(chainId, thirtyDaysAgo),
+        queries.getOverviewTvlDeltas(chainId, thirtyDaysAgo),
         queries.listPricedErc20Tokens(chainId),
       ]);
 
@@ -600,7 +596,7 @@ export const GetOverviewTvlChart = defineRoute(
       await Promise.all([
         queries.getTvlChartRows(request),
         queries.getTvlByToken(chainId),
-        queries.getTvlDeltaByTokenByDate(chainId, new Date(tvlDeltaDate)),
+        queries.getOverviewTvlDeltas(chainId, new Date(tvlDeltaDate)),
         queries.listPricedErc20Tokens(chainId),
       ]);
 
@@ -658,11 +654,10 @@ export const GetOverviewVolumeChart = defineRoute(
 
     const [rows, rawVolumeByToken_24h, pricedTokens] = await Promise.all([
       queries.getVolumeChartRows(request),
-      queries.getTotalVolume({
+      queries.getOverviewRollingVolume(
         chainId,
-        since: new Date(timestamp - 1000 * 60 * 60 * 24),
-        minVolumeUsd: 1000,
-      }),
+        new Date(timestamp - 86_400_000),
+      ),
       queries.listPricedErc20Tokens(chainId),
     ]);
 

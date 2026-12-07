@@ -278,7 +278,7 @@ export const statsCases: ContractCase[] = [
       stubQuery("getTvlByToken", [
         { chain_id: 1n, token: USDC_DECIMAL, balance: "5000000000" },
       ]);
-      stubQuery("getTvlDeltaByTokenByDate", [
+      stubQuery("getOverviewTvlDeltas", [
         {
           chain_id: 1n,
           token: WETH_DECIMAL,
@@ -306,7 +306,7 @@ export const statsCases: ContractCase[] = [
     operation: "/overview/volume",
     request: "/overview/volume",
     stub: () => {
-      stubQuery("getTotalVolume", [
+      stubQuery("getOverviewRollingVolume", [
         {
           chain_id: 1n,
           token: USDC_DECIMAL,
@@ -315,7 +315,7 @@ export const statsCases: ContractCase[] = [
           ve33_fees: "0",
         },
       ]);
-      stubQuery("getVolumeByTokenByDate", [
+      stubQuery("getOverviewDailyVolume", [
         {
           chain_id: 1n,
           token: WETH_DECIMAL,
@@ -349,7 +349,7 @@ export const statsCases: ContractCase[] = [
       stubQuery("getTvlByToken", [
         { chain_id: 1n, token: USDC_DECIMAL, balance: "5000000000" },
       ]);
-      stubQuery("getTvlDeltaByTokenByDate", [
+      stubQuery("getOverviewTvlDeltas", [
         {
           chain_id: 1n,
           token: USDC_DECIMAL,
@@ -365,7 +365,7 @@ export const statsCases: ContractCase[] = [
     request: "/overview/volume/chart?chainId=1",
     stub: () => {
       stubQuery("getVolumeChartRows", chartRows);
-      stubQuery("getTotalVolume", [
+      stubQuery("getOverviewRollingVolume", [
         {
           chain_id: 1n,
           token: USDC_DECIMAL,

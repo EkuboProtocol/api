@@ -10,6 +10,11 @@ import {
   type ChartSeriesRequest,
 } from "./routes/stats/chartSeriesQueries";
 import {
+  queryOverviewTvlDeltas,
+  queryOverviewDailyVolume,
+  queryOverviewRollingVolume,
+} from "./routes/stats/overviewRollupQueries";
+import {
   LaunchQueries,
   type LaunchListOptions,
   type LaunchReadOptions,
@@ -1812,43 +1817,28 @@ ORDER BY event_id DESC
       ? this.sql`pk.pool_id = ${poolIdParam}`
       : this.sql`TRUE`;
     return this.sql<{ chain_id: bigint; token: string; balance: string }[]>`
-      WITH summed0 AS (
-             SELECT pk.chain_id,
-                    pk.token0 AS token,
-                    SUM(ptvl.balance0) AS balance
-             FROM pool_tvl ptvl
-                      JOIN pool_keys pk USING (pool_key_id)
-             WHERE pk.token0 = COALESCE(${token0}, pk.token0)
-               AND pk.token1 = COALESCE(${token1}, pk.token1)
-               AND pk.chain_id = COALESCE(${chainId ?? null}, pk.chain_id)
-               AND ${coreAddressCondition}
-               AND ${poolIdCondition}
-             GROUP BY pk.token0, pk.chain_id
-           ),
-           summed1 AS (
-             SELECT pk.chain_id,
-                    pk.token1 AS token,
-                    SUM(ptvl.balance1) AS balance
-             FROM pool_tvl ptvl
-                      JOIN pool_keys pk USING (pool_key_id)
-             WHERE pk.token0 = COALESCE(${token0}, pk.token0)
-               AND pk.token1 = COALESCE(${token1}, pk.token1)
-               AND pk.chain_id = COALESCE(${chainId ?? null}, pk.chain_id)
-               AND ${coreAddressCondition}
-               AND ${poolIdCondition}
-             GROUP BY pk.token1, pk.chain_id
-           ),
-           all_balances AS (
-             SELECT *
-             FROM summed0
-             UNION ALL
-             SELECT *
-             FROM summed1
-           )
-      SELECT chain_id, token, SUM(balance) AS balance
-      FROM all_balances
-      GROUP BY token, chain_id
+      SELECT pk.chain_id, tb.token, SUM(tb.balance) AS balance
+      FROM pool_tvl ptvl
+      JOIN pool_keys pk USING (pool_key_id)
+      CROSS JOIN LATERAL (VALUES (pk.token0, ptvl.balance0), (pk.token1, ptvl.balance1)) tb(token, balance)
+      WHERE ${chainId === null ? this.sql`TRUE` : this.sql`pk.chain_id = ${chainId}`}
+        AND ${token0 === null ? this.sql`TRUE` : this.sql`pk.token0 = ${token0} AND pk.token1 = ${token1}`}
+        AND ${coreAddressCondition}
+        AND ${poolIdCondition}
+      GROUP BY pk.chain_id, tb.token
     `;
+  }
+
+  public getOverviewTvlDeltas(chainId: bigint | null, after: Date) {
+    return queryOverviewTvlDeltas(this.sql, chainId, after);
+  }
+
+  public getOverviewDailyVolume(chainId: bigint | null, after: Date) {
+    return queryOverviewDailyVolume(this.sql, chainId, after);
+  }
+
+  public getOverviewRollingVolume(chainId: bigint | null, since: Date) {
+    return queryOverviewRollingVolume(this.sql, chainId, since);
   }
 
   public getTvlChartRows(request: ChartSeriesRequest) {
