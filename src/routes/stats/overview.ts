@@ -462,18 +462,24 @@ export const GetOverviewVolume = defineRoute(
     const chainId = c.req.valid("query").chainId ?? null;
     const queries = await createQueries(c.env);
 
-    const [rawVolumeByToken_24h, volumeByTokenByDate, pricedTokens] =
-      await Promise.all([
-        queries.getOverviewRollingVolume(chainId, twentyFourHoursAgo),
-        queries.getOverviewDailyVolume(chainId, thirtyDaysAgo),
-        queries.listPricedErc20Tokens(chainId),
-      ]);
+    const [rawVolumeByToken_24h, volumeByTokenByDate] = await Promise.all([
+      queries.getOverviewRollingVolume(chainId, twentyFourHoursAgo),
+      queries.getOverviewDailyVolume(chainId, thirtyDaysAgo),
+    ]);
 
     const volumeByToken_24h = rawVolumeByToken_24h.map((row) =>
       normalizeVolumeRow(row as VolumeRow),
     );
 
-    const totalsByChain = volumeTotalsByChain(volumeByToken_24h, pricedTokens);
+    const totalsByChain = volumeTotalsByChain(
+      volumeByToken_24h,
+      rawVolumeByToken_24h.map((row) => ({
+        chain_id: row.chain_id,
+        token_address: row.token,
+        token_decimals: row.token_decimals,
+        usd_price: row.usd_price,
+      })),
+    );
 
     const response = {
       volumeByTokenByDate: volumeByTokenByDate.map((vol) => ({

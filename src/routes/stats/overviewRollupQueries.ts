@@ -74,7 +74,7 @@ export function queryOverviewRollingVolume(
   chainId: bigint | null,
   since: Date,
 ) {
-  return sql<Volume[]>`
+  return sql<(Volume & { token_decimals: number; usd_price: number })[]>`
     WITH volume AS (
       SELECT chain_id, token, SUM(amount) AS volume, SUM(fees) AS fees, SUM(ve33_fees) AS ve33_fees
       FROM overview_token_rollups
@@ -82,7 +82,7 @@ export function queryOverviewRollingVolume(
         ${chainId === null ? sql`` : sql`AND chain_id = ${chainId}`}
       GROUP BY chain_id, token
     )
-    SELECT v.*
+    SELECT v.*, t.token_decimals, tp.value AS usd_price
     FROM volume v
     JOIN erc20_tokens t ON t.chain_id = v.chain_id AND t.token_address = v.token
     JOIN erc20_tokens_latest_price tp ON tp.chain_id = v.chain_id AND tp.token_address = v.token
