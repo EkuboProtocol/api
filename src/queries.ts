@@ -4542,8 +4542,9 @@ ORDER BY po.token_id DESC
 }
 
 export async function createQueries(env: Env) {
+  const hyperdriveConnectionString = env.HYPERDRIVE?.connectionString;
   const connectionString =
-    env.HYPERDRIVE?.connectionString ?? env.PG_CONNECTION_STRING;
+    hyperdriveConnectionString ?? env.PG_CONNECTION_STRING;
 
   if (!connectionString) throw new Error("No postgres configuration");
 
@@ -4556,8 +4557,11 @@ export async function createQueries(env: Env) {
     types: { bigint: postgres.BigInt },
     connection: {
       application_name: "ekubo-api",
-      default_transaction_read_only: true,
-      statement_timeout: 5_000,
+      // Hyperdrive does not forward these startup parameters to PostgreSQL.
+      ...(hyperdriveConnectionString === undefined && {
+        default_transaction_read_only: true,
+        statement_timeout: 5_000,
+      }),
     },
   });
 
