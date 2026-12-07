@@ -1,6 +1,14 @@
 import postgres, { type Sql } from "postgres";
 import { Env } from "./env";
 import {
+  queryHourlyPairOhlcHistory,
+  queryHourlyPairPriceHistory,
+  usesHourlyPairHistory,
+  type PairHistoryRequest,
+  type PairOhlcHistoryRow,
+  type PairPriceHistoryRow,
+} from "./routes/prices/pairHistoryQueries";
+import {
   queryPositionHistoryPage,
   type HistoryPageRequest,
 } from "./routes/nft/queryPositionHistoryPage";
@@ -2252,36 +2260,23 @@ ORDER BY po.token_id DESC
     return { price, k_volume: BigInt(k_volume) };
   }
 
-  public async getPriceHistory({
-    token0,
-    token1,
-    start,
-    end,
-    intervalSeconds,
-    delta0Threshold = 0n,
-    delta1Threshold = 0n,
-    chainId = null,
-  }: {
-    token0: bigint;
-    token1: bigint;
-    start: Date;
-    end: Date;
-    intervalSeconds: number;
-    delta0Threshold?: bigint;
-    delta1Threshold?: bigint;
-    chainId?: bigint | null;
-  }) {
+  public async getPriceHistory(request: PairHistoryRequest) {
+    const {
+      token0,
+      token1,
+      start,
+      end,
+      intervalSeconds,
+      delta0Threshold = 0n,
+      delta1Threshold = 0n,
+      chainId = null,
+    } = request;
     if (token0 >= token1) throw new Error("invalid token0 and token1");
+    if (usesHourlyPairHistory(request)) {
+      return queryHourlyPairPriceHistory(this.sql, request);
+    }
 
-    const rows = await this.sql<
-      {
-        start: string;
-        vwap: number;
-        min: number;
-        max: number;
-        k_volume: string;
-      }[]
-    >`
+    const rows = await this.sql<PairPriceHistoryRow[]>`
       SELECT date_bin(
                  ${intervalSeconds} * INTERVAL '1 sec',
                  swaps.block_time,
@@ -2341,39 +2336,23 @@ ORDER BY po.token_id DESC
    * array measured about 10% faster over a 30 day range and returns the same
    * rows. Only the two ends are projected, so the array never leaves Postgres.
    */
-  public async getPairOhlcHistory({
-    token0,
-    token1,
-    start,
-    end,
-    intervalSeconds,
-    delta0Threshold = 0n,
-    delta1Threshold = 0n,
-    chainId = null,
-  }: {
-    token0: bigint;
-    token1: bigint;
-    start: Date;
-    end: Date;
-    intervalSeconds: number;
-    delta0Threshold?: bigint;
-    delta1Threshold?: bigint;
-    chainId?: bigint | null;
-  }) {
+  public async getPairOhlcHistory(request: PairHistoryRequest) {
+    const {
+      token0,
+      token1,
+      start,
+      end,
+      intervalSeconds,
+      delta0Threshold = 0n,
+      delta1Threshold = 0n,
+      chainId = null,
+    } = request;
     if (token0 >= token1) throw new Error("invalid token0 and token1");
+    if (usesHourlyPairHistory(request)) {
+      return queryHourlyPairOhlcHistory(this.sql, request);
+    }
 
-    const rows = await this.sql<
-      {
-        start: Date;
-        open: string;
-        high: string;
-        low: string;
-        close: string;
-        volume0: string;
-        volume1: string;
-        swap_count: string;
-      }[]
-    >`
+    const rows = await this.sql<PairOhlcHistoryRow[]>`
       WITH qualifying_swaps AS (
         SELECT date_bin(
                  ${intervalSeconds} * INTERVAL '1 sec',
