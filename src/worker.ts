@@ -1,7 +1,6 @@
 import { Env } from "./env";
 import { UNCACHED_IDENTITY_PREFIX } from "./routes/identity";
 import { alignPairPriceRange } from "./routes/prices/historyRange";
-import { MERKL_NATIVE_APR_PATH } from "./routes/stats/merklNativeApr";
 import { notModified, withEtag } from "./shared/etag";
 import {
   fromStoredResponse,
@@ -56,13 +55,22 @@ function normalizeNumberishValue(value: string): string {
   }
 }
 
-function normalizeRequestForCache(request: Request): URL {
-  const url = new URL(request.url);
-  const normalizedUrl = new URL(url.toString());
+function normalizeRequestForCache(
+  request: Request,
+  declared: ReadonlySet<string>,
+): URL {
+  const normalizedUrl = new URL(request.url);
+  for (const key of new Set(normalizedUrl.searchParams.keys())) {
+    if (!declared.has(key)) normalizedUrl.searchParams.delete(key);
+  }
 
   // The history page requires exact cursor text and strict decimal limits.
   // Keep its cache key separate from invalid aliases, even on a cache hit.
-  if (/^\/positions\/[^/]+\/[^/]+\/[^/]+\/history\/page$/.test(url.pathname)) {
+  if (
+    /^\/positions\/[^/]+\/[^/]+\/[^/]+\/history\/page$/.test(
+      normalizedUrl.pathname,
+    )
+  ) {
     return normalizedUrl;
   }
 
@@ -80,27 +88,37 @@ function normalizeRequestForCache(request: Request): URL {
     return normalizedUrl;
   }
 
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const [key] of params) {
+    if (seen.has(key)) repeated.add(key);
+    seen.add(key);
+  }
   const normalizedParams = new URLSearchParams();
   params
     .map(
       ([key, value]) =>
         [
           key,
-          NUMERIC_QUERY_PARAMS.has(key)
+          NUMERIC_QUERY_PARAMS.has(key) && !repeated.has(key)
             ? normalizeNumberishValue(value)
             : value,
         ] as const,
     )
-    .sort(([aKey, aValue], [bKey, bValue]) =>
-      aKey === bKey ? aValue.localeCompare(bValue) : aKey.localeCompare(bKey),
-    )
+    // Keep repeated values in the order Hono passes them to the handler.
+    .sort(([aKey], [bKey]) => aKey.localeCompare(bKey))
     .forEach(([key, value]) => normalizedParams.append(key, value));
   normalizedUrl.search = normalizedParams.toString();
 
   return normalizedUrl;
 }
 
-function getCacheKey(request: Request): URL | null {
+type RouteQueryParams = (request: Request) => ReadonlySet<string> | undefined;
+
+function getCacheKey(
+  request: Request,
+  routeQueryParams: RouteQueryParams,
+): URL | null {
   if (request.method.toLowerCase() !== "get") {
     return null;
   }
@@ -110,11 +128,8 @@ function getCacheKey(request: Request): URL | null {
     return null;
   }
 
-  const key = normalizeRequestForCache(request);
-  // The feed has no inputs. Ignore tracking parameters rather than re-running
-  // the upstream discovery and pool reads for each query string.
-  if (key.pathname === MERKL_NATIVE_APR_PATH) key.search = "";
-  return key;
+  const declared = routeQueryParams(request);
+  return declared ? normalizeRequestForCache(request, declared) : null;
 }
 
 function preflight(request: Request): Response | null {
@@ -190,14 +205,14 @@ function canonicalRequest(request: Request): Request {
   return aligned === url ? request : new Request(aligned, request);
 }
 
-export const createWorker = (app: App) => ({
+export const createWorker = (app: App, routeQueryParams: RouteQueryParams) => ({
   fetch: async (incoming: Request, env: Env, ctx: ExecutionContext) => {
     const preflightResponse = preflight(incoming);
     if (preflightResponse) return preflightResponse;
 
     const request = canonicalRequest(incoming);
 
-    const cacheKey = getCacheKey(request);
+    const cacheKey = getCacheKey(request, routeQueryParams);
     // check cache hits for request
     // we do this outside of the router because we do not want to RE-CACHE a successful response by including the cache logic in the router handler
     if (cacheKey) {

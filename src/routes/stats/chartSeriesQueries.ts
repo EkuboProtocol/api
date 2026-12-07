@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { overviewDailyRows } from "./overviewRollupQueries";
 
 export type ChartSeriesFilters = {
   chainId: bigint | null;
@@ -136,31 +137,36 @@ function priceGroupAndRank(
       FROM priced
       GROUP BY 1, 2, 3, 4
     ),
-    ranked AS (
-      SELECT chain_id,
-             symbol,
-             ui_multiplier,
-             ROW_NUMBER() OVER (
-               PARTITION BY chain_id
-               ORDER BY COALESCE(SUM(usd) FILTER (WHERE date >= ${request.rankFromDate}), 0) DESC,
-                        symbol,
-                        ui_multiplier
-             ) AS rank
+    scored AS (
+      SELECT *, COALESCE(SUM(usd) FILTER (WHERE date >= ${request.rankFromDate}) OVER (
+        PARTITION BY chain_id, symbol, ui_multiplier
+      ), 0) AS score
       FROM grouped
-      GROUP BY chain_id, symbol, ui_multiplier
+    ),
+    ranked AS (
+      SELECT *, DENSE_RANK() OVER (
+        PARTITION BY chain_id ORDER BY score DESC, symbol, ui_multiplier
+      ) AS rank
+      FROM scored
     )
-    SELECT g.chain_id,
-           CASE WHEN r.rank <= ${request.maxSymbols} THEN g.symbol END AS symbol,
-           CASE WHEN r.rank <= ${request.maxSymbols} THEN g.ui_multiplier::text END AS ui_multiplier,
-           MIN(r.rank)                                                AS rank,
-           g.date,
-           SUM(g.usd)::float8                                         AS usd,
-           CASE WHEN MIN(r.rank) <= ${request.maxSymbols} THEN SUM(g.amount)::float8 END AS amount
-    FROM grouped g
-             JOIN ranked r USING (chain_id, symbol, ui_multiplier)
+    SELECT chain_id,
+           CASE WHEN rank <= ${request.maxSymbols} THEN symbol END AS symbol,
+           CASE WHEN rank <= ${request.maxSymbols} THEN ui_multiplier::text END AS ui_multiplier,
+           MIN(rank)                                                 AS rank,
+           date,
+           SUM(usd)::float8                                          AS usd,
+           CASE WHEN MIN(rank) <= ${request.maxSymbols} THEN SUM(amount)::float8 END AS amount
+    FROM ranked
+    WHERE symbol IS NOT NULL
     GROUP BY 1, 2, 3, 5
     ORDER BY 1, 4, 5
   `;
+}
+
+function usesOverviewRollup({ pair, coreAddress, poolId }: ChartSeriesFilters) {
+  return (
+    pair === undefined && coreAddress === undefined && poolId === undefined
+  );
 }
 
 const recentFromNow = () => new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
@@ -170,9 +176,17 @@ const recentFromNow = () => new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
  * at the close of a day is its current balance minus the deltas of the days
  * after it.
  */
-export function queryTvlChartRows(sql: Db, request: ChartSeriesRequest) {
+export function queryTvlChartRows(
+  sql: Db,
+  request: ChartSeriesRequest,
+  useSharedBalances = false,
+) {
   return sql<ChartSeriesRow[]>`
     WITH days AS (${chartDays(sql, request)}),
+    ${
+      useSharedBalances
+        ? sql`balances AS (SELECT * FROM overview_balances),`
+        : sql`
     pools AS (
       SELECT pk.pool_key_id, pk.chain_id, pk.token0, pk.token1
       FROM pool_keys pk
@@ -186,7 +200,15 @@ export function queryTvlChartRows(sql: Db, request: ChartSeriesRequest) {
                                           (pools.token1, ptvl.balance1)) AS tb (token, balance)
       GROUP BY 1, 2
     ),
-    deltas AS (
+    `
+    }
+    deltas AS MATERIALIZED (${
+      usesOverviewRollup(request)
+        ? sql`
+      SELECT chain_id, token, day_start, amount AS delta
+      FROM (${overviewDailyRows(sql, "tvl", request.chainId, new Date(request.firstDate))}) r
+    `
+        : sql`
       SELECT pools.chain_id,
              htd.token,
              DATE_TRUNC('day', htd.hour, 'UTC') AS day_start,
@@ -195,8 +217,9 @@ export function queryTvlChartRows(sql: Db, request: ChartSeriesRequest) {
                JOIN pools USING (pool_key_id)
       WHERE htd.hour >= ${request.firstDate}::timestamp AT TIME ZONE 'UTC'
       GROUP BY 1, 2, 3
-    ),
-    tokens AS (
+    `
+    }),
+    tokens AS MATERIALIZED (
       SELECT b.chain_id,
              b.token,
              b.balance,
@@ -241,7 +264,13 @@ export function queryTvlChartRows(sql: Db, request: ChartSeriesRequest) {
 export function queryVolumeChartRows(sql: Db, request: ChartSeriesRequest) {
   return sql<ChartSeriesRow[]>`
     WITH days AS (${chartDays(sql, request)}),
-    volume AS (
+    volume AS (${
+      usesOverviewRollup(request)
+        ? sql`
+      SELECT chain_id, token, day_start, amount AS volume
+      FROM (${overviewDailyRows(sql, "volume", request.chainId, new Date(request.firstDate))}) r
+    `
+        : sql`
       SELECT pk.chain_id,
              hvbt.token,
              DATE_TRUNC('day', hvbt.hour, 'UTC') AS day_start,
@@ -251,7 +280,8 @@ export function queryVolumeChartRows(sql: Db, request: ChartSeriesRequest) {
       WHERE hvbt.hour >= ${request.firstDate}::timestamp AT TIME ZONE 'UTC'
         AND ${poolKeyConditions(sql, request)}
       GROUP BY 1, 2, 3
-    ),
+    `
+    }),
     token_days AS (
       SELECT v.chain_id,
              v.token,

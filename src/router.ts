@@ -90,6 +90,8 @@ import { identityRoutes } from "./routes/identity";
 import type { ApiRoute } from "./shared/context";
 import { createApp } from "./shared/context";
 
+import { createRouteQueryParams } from "./routeQueryParams";
+
 const routes: readonly ApiRoute[] = [
   ListTokens,
   BatchGetTokens,
@@ -166,6 +168,7 @@ const routes: readonly ApiRoute[] = [
 ] as unknown as readonly ApiRoute[];
 
 export const app = createApp();
+export const routeQueryParams = createRouteQueryParams(routes);
 for (const { route, handler } of routes) {
   app.openapi(route, handler);
 }

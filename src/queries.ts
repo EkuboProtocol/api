@@ -10,6 +10,11 @@ import {
   type ChartSeriesRequest,
 } from "./routes/stats/chartSeriesQueries";
 import {
+  queryOverviewTvlDeltas,
+  queryOverviewDailyVolume,
+  queryOverviewRollingVolume,
+} from "./routes/stats/overviewRollupQueries";
+import {
   LaunchQueries,
   type LaunchListOptions,
   type LaunchReadOptions,
@@ -1910,43 +1915,94 @@ ORDER BY event_id DESC
       ? this.sql`pk.pool_id = ${poolIdParam}`
       : this.sql`TRUE`;
     return this.sql<{ chain_id: bigint; token: string; balance: string }[]>`
-      WITH summed0 AS (
-             SELECT pk.chain_id,
-                    pk.token0 AS token,
-                    SUM(ptvl.balance0) AS balance
-             FROM pool_tvl ptvl
-                      JOIN pool_keys pk USING (pool_key_id)
-             WHERE pk.token0 = COALESCE(${token0}, pk.token0)
-               AND pk.token1 = COALESCE(${token1}, pk.token1)
-               AND pk.chain_id = COALESCE(${chainId ?? null}, pk.chain_id)
-               AND ${coreAddressCondition}
-               AND ${poolIdCondition}
-             GROUP BY pk.token0, pk.chain_id
-           ),
-           summed1 AS (
-             SELECT pk.chain_id,
-                    pk.token1 AS token,
-                    SUM(ptvl.balance1) AS balance
-             FROM pool_tvl ptvl
-                      JOIN pool_keys pk USING (pool_key_id)
-             WHERE pk.token0 = COALESCE(${token0}, pk.token0)
-               AND pk.token1 = COALESCE(${token1}, pk.token1)
-               AND pk.chain_id = COALESCE(${chainId ?? null}, pk.chain_id)
-               AND ${coreAddressCondition}
-               AND ${poolIdCondition}
-             GROUP BY pk.token1, pk.chain_id
-           ),
-           all_balances AS (
-             SELECT *
-             FROM summed0
-             UNION ALL
-             SELECT *
-             FROM summed1
-           )
-      SELECT chain_id, token, SUM(balance) AS balance
-      FROM all_balances
-      GROUP BY token, chain_id
+      SELECT pk.chain_id, tb.token, SUM(tb.balance) AS balance
+      FROM pool_tvl ptvl
+      JOIN pool_keys pk USING (pool_key_id)
+      CROSS JOIN LATERAL (VALUES (pk.token0, ptvl.balance0), (pk.token1, ptvl.balance1)) tb(token, balance)
+      WHERE ${chainId === null ? this.sql`TRUE` : this.sql`pk.chain_id = ${chainId}`}
+        AND ${token0 === null ? this.sql`TRUE` : this.sql`pk.token0 = ${token0} AND pk.token1 = ${token1}`}
+        AND ${coreAddressCondition}
+        AND ${poolIdCondition}
+      GROUP BY pk.chain_id, tb.token
     `;
+  }
+
+  // One statement and one snapshot for the chart, balances and headline totals.
+  public async getOverviewTvlBundle(
+    chainId: bigint | null,
+    after: Date,
+    chart?: ChartSeriesRequest,
+  ) {
+    const [{ balances, deltas, prices, rows }] = await this.sql<
+      {
+        balances: { chain_id: string; token: string; balance: string }[];
+        deltas: {
+          chain_id: string;
+          token: string;
+          date: string;
+          delta: string;
+        }[];
+        prices: {
+          chain_id: string;
+          token_address: string;
+          token_decimals: number;
+          usd_price: string | number;
+        }[];
+        rows: (Omit<
+          import("./routes/stats/chartSeriesQueries").ChartSeriesRow,
+          "chain_id"
+        > & { chain_id: string })[];
+      }[]
+    >`
+      WITH overview_balances AS MATERIALIZED (${this.getTvlByToken(chainId)}),
+      deltas AS MATERIALIZED (${this.getOverviewTvlDeltas(chainId, after)}),
+      keys AS (SELECT chain_id, token FROM overview_balances UNION SELECT chain_id, token FROM deltas)
+      SELECT
+        (SELECT COALESCE(json_agg(b), '[]') FROM (SELECT chain_id::text, token::text, balance::text FROM overview_balances) b) AS balances,
+        (SELECT COALESCE(json_agg(d), '[]') FROM (SELECT chain_id::text, token::text, date, delta::text FROM deltas) d) AS deltas,
+        (SELECT COALESCE(json_agg(p), '[]') FROM (
+          SELECT k.chain_id::text, k.token::text AS token_address, t.token_decimals, p.value AS usd_price
+          FROM keys k
+          JOIN erc20_tokens t ON t.chain_id = k.chain_id AND t.token_address = k.token
+          JOIN erc20_tokens_latest_price p ON p.chain_id = k.chain_id AND p.token_address = k.token
+        ) p) AS prices,
+        ${
+          chart
+            ? this.sql`(SELECT COALESCE(json_agg(c), '[]') FROM (
+          SELECT chain_id::text, symbol, ui_multiplier, rank, date, usd, amount
+          FROM (${queryTvlChartRows(this.sql, chart, true)}) q
+        ) c)`
+            : this.sql`'[]'::json`
+        } AS rows
+    `;
+    const decode = <T extends { chain_id: string }>({
+      chain_id,
+      ...row
+    }: T) => ({
+      ...row,
+      chain_id: BigInt(chain_id),
+    });
+    return {
+      balances: balances.map(decode),
+      deltas: deltas.map((row) => ({
+        ...decode(row),
+        date: new Date(row.date).toISOString(),
+      })),
+      prices: prices.map(decode),
+      rows: rows.map(decode),
+    };
+  }
+
+  public getOverviewTvlDeltas(chainId: bigint | null, after: Date) {
+    return queryOverviewTvlDeltas(this.sql, chainId, after);
+  }
+
+  public getOverviewDailyVolume(chainId: bigint | null, after: Date) {
+    return queryOverviewDailyVolume(this.sql, chainId, after);
+  }
+
+  public getOverviewRollingVolume(chainId: bigint | null, since: Date) {
+    return queryOverviewRollingVolume(this.sql, chainId, since);
   }
 
   public getTvlChartRows(request: ChartSeriesRequest) {
@@ -4584,8 +4640,9 @@ ORDER BY po.token_id DESC
 }
 
 export async function createQueries(env: Env) {
+  const hyperdriveConnectionString = env.HYPERDRIVE?.connectionString;
   const connectionString =
-    env.HYPERDRIVE?.connectionString ?? env.PG_CONNECTION_STRING;
+    hyperdriveConnectionString ?? env.PG_CONNECTION_STRING;
 
   if (!connectionString) throw new Error("No postgres configuration");
 
@@ -4598,8 +4655,11 @@ export async function createQueries(env: Env) {
     types: { bigint: postgres.BigInt },
     connection: {
       application_name: "ekubo-api",
-      default_transaction_read_only: true,
-      statement_timeout: 5_000,
+      // Hyperdrive does not forward these startup parameters to PostgreSQL.
+      ...(hyperdriveConnectionString === undefined && {
+        default_transaction_read_only: true,
+        statement_timeout: 5_000,
+      }),
     },
   });
 
