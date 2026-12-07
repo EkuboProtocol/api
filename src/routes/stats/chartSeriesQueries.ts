@@ -97,6 +97,24 @@ function dayClosePrice(sql: Db, recentFrom: Date) {
   )`;
 }
 
+// Daily closes cover complete historical UTC days only. The lookup spans two
+// days, so both must be inside published coverage and past the retention edge.
+function overviewTvlDayClosePrice(sql: Db, recentFrom: Date) {
+  return sql`(CASE WHEN td.day_start < ${recentFrom}
+    AND (SELECT td.day_start - INTERVAL '24 hours' >= coverage_start
+             AND td.day_start - INTERVAL '24 hours' >=
+                 date_trunc('day', retain_from, 'UTC') + INTERVAL '24 hours'
+         FROM erc20_tokens_usd_prices_daily_state WHERE singleton)
+    THEN (SELECT d.value
+          FROM erc20_tokens_usd_prices_daily d
+          WHERE d.chain_id = td.chain_id
+            AND d.token_address = td.token
+            AND d.day_start BETWEEN td.day_start - INTERVAL '24 hours' AND td.day_start
+          ORDER BY d.day_start DESC
+          LIMIT 1)
+    ELSE ${dayClosePrice(sql, recentFrom)} END)`;
+}
+
 // The UI multiplier in effect now, 18 decimals, of the token aliased t; 1e18
 // for a token without one. Applied to the whole history like decimals: it is a
 // display unit, not a value at a date.
@@ -115,7 +133,7 @@ const uiMultiplier = (sql: Db) => sql`
 function priceGroupAndRank(
   sql: Db,
   request: ChartSeriesRequest,
-  recentFrom: Date,
+  closePrice: ReturnType<typeof dayClosePrice>,
 ) {
   return sql`
     priced AS (
@@ -123,7 +141,7 @@ function priceGroupAndRank(
              CASE
                WHEN td.is_today OR td.max_usd_at_latest < ${HISTORIC_PRICE_MIN_USD}
                  THEN td.latest_price
-               ELSE COALESCE(${dayClosePrice(sql, recentFrom)}, td.latest_price)
+               ELSE COALESCE(${closePrice}, td.latest_price)
              END AS usd_price
       FROM token_days td
     ),
@@ -181,6 +199,10 @@ export function queryTvlChartRows(
   request: ChartSeriesRequest,
   useSharedBalances = false,
 ) {
+  const recentFrom = recentFromNow();
+  const closePrice = usesOverviewRollup(request)
+    ? overviewTvlDayClosePrice(sql, recentFrom)
+    : dayClosePrice(sql, recentFrom);
   return sql<ChartSeriesRow[]>`
     WITH days AS (${chartDays(sql, request)}),
     ${
@@ -256,7 +278,7 @@ export function queryTvlChartRows(
              MAX(ABS(amount)) OVER (PARTITION BY chain_id, token) * latest_price AS max_usd_at_latest
       FROM balances_by_day
     ),
-    ${priceGroupAndRank(sql, request, recentFromNow())}
+    ${priceGroupAndRank(sql, request, closePrice)}
   `;
 }
 
@@ -300,6 +322,6 @@ export function queryVolumeChartRows(sql: Db, request: ChartSeriesRequest) {
       WHERE lp.value > 0
         AND (t.visibility_priority >= 0 OR ${request.pair ? sql`TRUE` : sql`FALSE`})
     ),
-    ${priceGroupAndRank(sql, request, recentFromNow())}
+    ${priceGroupAndRank(sql, request, dayClosePrice(sql, recentFromNow()))}
   `;
 }
