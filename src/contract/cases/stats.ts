@@ -275,31 +275,34 @@ export const statsCases: ContractCase[] = [
     operation: "/overview/tvl",
     request: "/overview/tvl?chainId=1",
     stub: () => {
-      stubQuery("getTvlByToken", [
-        { chain_id: 1n, token: USDC_DECIMAL, balance: "5000000000" },
-      ]);
-      stubQuery("getOverviewTvlDeltas", [
-        {
-          chain_id: 1n,
-          token: WETH_DECIMAL,
-          date: asDeclaredString(DAY),
-          delta: "-1000000000000000",
-        },
-      ]);
-      stubQuery("listPricedErc20Tokens", [
-        {
-          chain_id: 1n,
-          token_address: USDC_DECIMAL,
-          token_decimals: 6,
-          usd_price: "1.0001",
-        },
-        {
-          chain_id: 1n,
-          token_address: WETH_DECIMAL,
-          token_decimals: 18,
-          usd_price: "2500.5",
-        },
-      ]);
+      stubQuery("getOverviewTvlBundle", {
+        balances: [
+          { chain_id: 1n, token: USDC_DECIMAL, balance: "5000000000" },
+        ],
+        deltas: [
+          {
+            chain_id: 1n,
+            token: WETH_DECIMAL,
+            date: asDeclaredString(DAY),
+            delta: "-1000000000000000",
+          },
+        ],
+        prices: [
+          {
+            chain_id: 1n,
+            token_address: USDC_DECIMAL,
+            token_decimals: 6,
+            usd_price: "1.0001",
+          },
+          {
+            chain_id: 1n,
+            token_address: WETH_DECIMAL,
+            token_decimals: 18,
+            usd_price: "2500.5",
+          },
+        ],
+        rows: [],
+      });
     },
   },
   {
@@ -345,19 +348,23 @@ export const statsCases: ContractCase[] = [
     operation: "/overview/tvl/chart",
     request: "/overview/tvl/chart",
     stub: () => {
-      stubQuery("getTvlChartRows", chartRows);
-      stubQuery("getTvlByToken", [
-        { chain_id: 1n, token: USDC_DECIMAL, balance: "5000000000" },
-      ]);
-      stubQuery("getOverviewTvlDeltas", [
-        {
-          chain_id: 1n,
-          token: USDC_DECIMAL,
-          date: asDeclaredString(new Date(CHART_DATES[CHART_DATES.length - 2])),
-          delta: "-1000000",
-        },
-      ]);
-      stubQuery("listPricedErc20Tokens", pricedTokens);
+      stubQuery("getOverviewTvlBundle", {
+        rows: chartRows,
+        balances: [
+          { chain_id: 1n, token: USDC_DECIMAL, balance: "5000000000" },
+        ],
+        deltas: [
+          {
+            chain_id: 1n,
+            token: USDC_DECIMAL,
+            date: asDeclaredString(
+              new Date(CHART_DATES[CHART_DATES.length - 2]),
+            ),
+            delta: "-1000000",
+          },
+        ],
+        prices: pricedTokens,
+      });
     },
   },
   {
