@@ -18,6 +18,11 @@ import {
   type ChartSeriesRequest,
 } from "./routes/stats/chartSeriesQueries";
 import {
+  queryOverviewTvlDeltas,
+  queryOverviewDailyVolume,
+  queryOverviewRollingVolume,
+} from "./routes/stats/overviewRollupQueries";
+import {
   LaunchQueries,
   type LaunchListOptions,
   type LaunchReadOptions,
@@ -1439,7 +1444,105 @@ FROM token_mint AS mint
     return rows[0] ?? null;
   }
 
-  public async getPoolPriceHistoryCandles({
+  public getPoolPriceHistoryCandles(args: {
+    poolKeyId: bigint;
+    start: Date;
+    end: Date;
+    intervalSeconds: number;
+  }) {
+    return args.intervalSeconds < 3600
+      ? this.getRawPoolPriceHistoryCandles(args)
+      : this.getHourlyPoolPriceHistoryCandles(args);
+  }
+
+  private async getHourlyPoolPriceHistoryCandles({
+    poolKeyId,
+    start,
+    end,
+    intervalSeconds,
+  }: {
+    poolKeyId: bigint;
+    start: Date;
+    end: Date;
+    intervalSeconds: number;
+  }) {
+    return this.sql.begin(async (sql) => {
+      // The planner overestimates parameterized edge scans and may spend
+      // hundreds of milliseconds compiling a query that reads very few rows.
+      await sql`SET LOCAL jit = off`;
+      return sql<
+        {
+          start: Date;
+          open_sqrt_ratio: string;
+          high_sqrt_ratio: string;
+          low_sqrt_ratio: string;
+          close_sqrt_ratio: string;
+          volume0: string;
+          volume1: string;
+          swap_count: string;
+        }[]
+      >`
+      -- Use the original chart bins and exact request bounds. A UTC hour can
+      -- be read from the summary only if it fits wholly inside one chart bin.
+      WITH bounds AS (
+        SELECT ${start}::timestamptz AS lo, ${end}::timestamptz AS hi,
+               ${intervalSeconds} * INTERVAL '1 sec' AS stride,
+               '2000-01-01 00:00:00'::timestamp::timestamptz AS chart_origin,
+               '2000-01-01 00:00:00+00'::timestamptz AS hour_origin
+      ), bins AS (
+        SELECT b.start, greatest(b.start, lo) AS lo,
+               least(b.start + stride, hi) AS hi,
+               CASE WHEN b.start + stride <= hi THEN b.start + stride
+                    ELSE hi + INTERVAL '1 microsecond' END AS exclusive_hi,
+               hour_origin
+        FROM bounds, LATERAL generate_series(date_bin(stride, lo, chart_origin), hi, stride) b(start)
+      ), slices AS (
+        SELECT start, lo, exclusive_hi,
+               date_bin(INTERVAL '1 hour', lo, hour_origin) +
+                 CASE WHEN date_bin(INTERVAL '1 hour', lo, hour_origin) = lo
+                      THEN INTERVAL '0 seconds' ELSE INTERVAL '1 hour' END AS first_hour,
+               date_bin(INTERVAL '1 hour', hi, hour_origin) AS past_last_hour
+        FROM bins
+      ), pieces AS (
+        SELECT s.start, h.hour AS time, 0::bigint AS event_id,
+               h.open_sqrt_ratio, h.high_sqrt_ratio, h.low_sqrt_ratio, h.close_sqrt_ratio,
+               h.volume0, h.volume1, h.swap_count
+        FROM slices s
+        CROSS JOIN LATERAL (
+          SELECT * FROM hourly_pool_price_history h
+          WHERE h.pool_key_id = ${poolKeyId}
+            AND h.hour >= s.first_hour AND h.hour < s.past_last_hour
+          OFFSET 0
+        ) h
+        UNION ALL
+        SELECT s.start, r.block_time, r.event_id,
+               r.sqrt_ratio_after, r.sqrt_ratio_after, r.sqrt_ratio_after, r.sqrt_ratio_after,
+               abs(r.delta0), abs(r.delta1), 1::bigint
+        FROM slices s
+        CROSS JOIN LATERAL (VALUES
+          (s.lo, least(s.first_hour, s.exclusive_hi)),
+          (greatest(s.first_hour, s.past_last_hour), s.exclusive_hi)
+        ) edge(lo, hi)
+        CROSS JOIN LATERAL (
+          SELECT block_time, event_id, sqrt_ratio_after, delta0, delta1 FROM swaps
+          WHERE pool_key_id = ${poolKeyId} AND edge.lo < edge.hi
+            AND block_time >= edge.lo AND block_time < edge.hi
+          OFFSET 0
+        ) r
+      )
+      SELECT start,
+             (array_agg(open_sqrt_ratio ORDER BY time, event_id))[1] AS open_sqrt_ratio,
+             max(high_sqrt_ratio) AS high_sqrt_ratio,
+             min(low_sqrt_ratio) AS low_sqrt_ratio,
+             (array_agg(close_sqrt_ratio ORDER BY time DESC, event_id DESC))[1] AS close_sqrt_ratio,
+             sum(volume0) AS volume0, sum(volume1) AS volume1, sum(swap_count)::bigint AS swap_count
+      FROM pieces
+      GROUP BY start ORDER BY start
+      `;
+    });
+  }
+
+  private async getRawPoolPriceHistoryCandles({
     poolKeyId,
     start,
     end,
@@ -1820,43 +1923,94 @@ ORDER BY event_id DESC
       ? this.sql`pk.pool_id = ${poolIdParam}`
       : this.sql`TRUE`;
     return this.sql<{ chain_id: bigint; token: string; balance: string }[]>`
-      WITH summed0 AS (
-             SELECT pk.chain_id,
-                    pk.token0 AS token,
-                    SUM(ptvl.balance0) AS balance
-             FROM pool_tvl ptvl
-                      JOIN pool_keys pk USING (pool_key_id)
-             WHERE pk.token0 = COALESCE(${token0}, pk.token0)
-               AND pk.token1 = COALESCE(${token1}, pk.token1)
-               AND pk.chain_id = COALESCE(${chainId ?? null}, pk.chain_id)
-               AND ${coreAddressCondition}
-               AND ${poolIdCondition}
-             GROUP BY pk.token0, pk.chain_id
-           ),
-           summed1 AS (
-             SELECT pk.chain_id,
-                    pk.token1 AS token,
-                    SUM(ptvl.balance1) AS balance
-             FROM pool_tvl ptvl
-                      JOIN pool_keys pk USING (pool_key_id)
-             WHERE pk.token0 = COALESCE(${token0}, pk.token0)
-               AND pk.token1 = COALESCE(${token1}, pk.token1)
-               AND pk.chain_id = COALESCE(${chainId ?? null}, pk.chain_id)
-               AND ${coreAddressCondition}
-               AND ${poolIdCondition}
-             GROUP BY pk.token1, pk.chain_id
-           ),
-           all_balances AS (
-             SELECT *
-             FROM summed0
-             UNION ALL
-             SELECT *
-             FROM summed1
-           )
-      SELECT chain_id, token, SUM(balance) AS balance
-      FROM all_balances
-      GROUP BY token, chain_id
+      SELECT pk.chain_id, tb.token, SUM(tb.balance) AS balance
+      FROM pool_tvl ptvl
+      JOIN pool_keys pk USING (pool_key_id)
+      CROSS JOIN LATERAL (VALUES (pk.token0, ptvl.balance0), (pk.token1, ptvl.balance1)) tb(token, balance)
+      WHERE ${chainId === null ? this.sql`TRUE` : this.sql`pk.chain_id = ${chainId}`}
+        AND ${token0 === null ? this.sql`TRUE` : this.sql`pk.token0 = ${token0} AND pk.token1 = ${token1}`}
+        AND ${coreAddressCondition}
+        AND ${poolIdCondition}
+      GROUP BY pk.chain_id, tb.token
     `;
+  }
+
+  // One statement and one snapshot for the chart, balances and headline totals.
+  public async getOverviewTvlBundle(
+    chainId: bigint | null,
+    after: Date,
+    chart?: ChartSeriesRequest,
+  ) {
+    const [{ balances, deltas, prices, rows }] = await this.sql<
+      {
+        balances: { chain_id: string; token: string; balance: string }[];
+        deltas: {
+          chain_id: string;
+          token: string;
+          date: string;
+          delta: string;
+        }[];
+        prices: {
+          chain_id: string;
+          token_address: string;
+          token_decimals: number;
+          usd_price: string | number;
+        }[];
+        rows: (Omit<
+          import("./routes/stats/chartSeriesQueries").ChartSeriesRow,
+          "chain_id"
+        > & { chain_id: string })[];
+      }[]
+    >`
+      WITH overview_balances AS MATERIALIZED (${this.getTvlByToken(chainId)}),
+      deltas AS MATERIALIZED (${this.getOverviewTvlDeltas(chainId, after)}),
+      keys AS (SELECT chain_id, token FROM overview_balances UNION SELECT chain_id, token FROM deltas)
+      SELECT
+        (SELECT COALESCE(json_agg(b), '[]') FROM (SELECT chain_id::text, token::text, balance::text FROM overview_balances) b) AS balances,
+        (SELECT COALESCE(json_agg(d), '[]') FROM (SELECT chain_id::text, token::text, date, delta::text FROM deltas) d) AS deltas,
+        (SELECT COALESCE(json_agg(p), '[]') FROM (
+          SELECT k.chain_id::text, k.token::text AS token_address, t.token_decimals, p.value AS usd_price
+          FROM keys k
+          JOIN erc20_tokens t ON t.chain_id = k.chain_id AND t.token_address = k.token
+          JOIN erc20_tokens_latest_price p ON p.chain_id = k.chain_id AND p.token_address = k.token
+        ) p) AS prices,
+        ${
+          chart
+            ? this.sql`(SELECT COALESCE(json_agg(c), '[]') FROM (
+          SELECT chain_id::text, symbol, ui_multiplier, rank, date, usd, amount
+          FROM (${queryTvlChartRows(this.sql, chart, true)}) q
+        ) c)`
+            : this.sql`'[]'::json`
+        } AS rows
+    `;
+    const decode = <T extends { chain_id: string }>({
+      chain_id,
+      ...row
+    }: T) => ({
+      ...row,
+      chain_id: BigInt(chain_id),
+    });
+    return {
+      balances: balances.map(decode),
+      deltas: deltas.map((row) => ({
+        ...decode(row),
+        date: new Date(row.date).toISOString(),
+      })),
+      prices: prices.map(decode),
+      rows: rows.map(decode),
+    };
+  }
+
+  public getOverviewTvlDeltas(chainId: bigint | null, after: Date) {
+    return queryOverviewTvlDeltas(this.sql, chainId, after);
+  }
+
+  public getOverviewDailyVolume(chainId: bigint | null, after: Date) {
+    return queryOverviewDailyVolume(this.sql, chainId, after);
+  }
+
+  public getOverviewRollingVolume(chainId: bigint | null, since: Date) {
+    return queryOverviewRollingVolume(this.sql, chainId, since);
   }
 
   public getTvlChartRows(request: ChartSeriesRequest) {
@@ -4465,8 +4619,9 @@ ORDER BY po.token_id DESC
 }
 
 export async function createQueries(env: Env) {
+  const hyperdriveConnectionString = env.HYPERDRIVE?.connectionString;
   const connectionString =
-    env.HYPERDRIVE?.connectionString ?? env.PG_CONNECTION_STRING;
+    hyperdriveConnectionString ?? env.PG_CONNECTION_STRING;
 
   if (!connectionString) throw new Error("No postgres configuration");
 
@@ -4479,8 +4634,11 @@ export async function createQueries(env: Env) {
     types: { bigint: postgres.BigInt },
     connection: {
       application_name: "ekubo-api",
-      default_transaction_read_only: true,
-      statement_timeout: 5_000,
+      // Hyperdrive does not forward these startup parameters to PostgreSQL.
+      ...(hyperdriveConnectionString === undefined && {
+        default_transaction_read_only: true,
+        statement_timeout: 5_000,
+      }),
     },
   });
 

@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { defineRoute } from "../../shared/context";
-import { createQueries } from "../../queries";
+import { createQueries, type Queries } from "../../queries";
 import { errorResponses } from "../../shared/errors";
 import { jsonResponse } from "../../shared/openapi";
 import { ChainIdType, HexStringType } from "../../shared/validation/address";
@@ -214,16 +214,24 @@ const OverviewTvlResponseType = z.object({
 const TVL_TOTAL_FIELDS = ["tvlUsd", "tvlDeltaUsdYesterday"] as const;
 const VOLUME_TOTAL_FIELDS = ["volumeUsd24h"] as const;
 
-function volumeTotalsByChain(
-  volumeByToken_24h: { chain_id: string; token: string; volume: string }[],
-  pricedTokens: PricedTokenRow[],
+function rollingVolumeTotalsByChain(
+  rows: Awaited<ReturnType<Queries["getOverviewRollingVolume"]>>,
 ) {
-  const priceUsd = createTokenPricer(pricedTokens);
+  const priceUsd = createTokenPricer(
+    rows.map((row) => ({
+      chain_id: row.chain_id,
+      token_address: row.token,
+      token_decimals: row.token_decimals,
+      usd_price: row.usd_price,
+    })),
+  );
   return sumUsdByChain(
     VOLUME_TOTAL_FIELDS,
-    volumeByToken_24h.map((row) => ({
-      chain_id: row.chain_id,
-      usd: { volumeUsd24h: priceUsd(row.chain_id, row.token, row.volume) },
+    rows.map((row) => ({
+      chain_id: row.chain_id.toString(),
+      usd: {
+        volumeUsd24h: priceUsd(row.chain_id.toString(), row.token, row.volume),
+      },
     })),
   );
 }
@@ -462,22 +470,16 @@ export const GetOverviewVolume = defineRoute(
     const chainId = c.req.valid("query").chainId ?? null;
     const queries = await createQueries(c.env);
 
-    const [rawVolumeByToken_24h, volumeByTokenByDate, pricedTokens] =
-      await Promise.all([
-        queries.getTotalVolume({
-          chainId,
-          since: twentyFourHoursAgo,
-          minVolumeUsd: 1000,
-        }),
-        queries.getVolumeByTokenByDate(chainId, thirtyDaysAgo),
-        queries.listPricedErc20Tokens(chainId),
-      ]);
+    const [rawVolumeByToken_24h, volumeByTokenByDate] = await Promise.all([
+      queries.getOverviewRollingVolume(chainId, twentyFourHoursAgo),
+      queries.getOverviewDailyVolume(chainId, thirtyDaysAgo),
+    ]);
 
     const volumeByToken_24h = rawVolumeByToken_24h.map((row) =>
       normalizeVolumeRow(row as VolumeRow),
     );
 
-    const totalsByChain = volumeTotalsByChain(volumeByToken_24h, pricedTokens);
+    const totalsByChain = rollingVolumeTotalsByChain(rawVolumeByToken_24h);
 
     const response = {
       volumeByTokenByDate: volumeByTokenByDate.map((vol) => ({
@@ -527,12 +529,11 @@ export const GetOverviewTvl = defineRoute(
       new Date(timestamp - 1000 * 60 * 60 * 24),
     );
 
-    const [tvlByToken, rawTvlDeltaByTokenByDate, pricedTokens] =
-      await Promise.all([
-        queries.getTvlByToken(chainId),
-        queries.getTvlDeltaByTokenByDate(chainId, thirtyDaysAgo),
-        queries.listPricedErc20Tokens(chainId),
-      ]);
+    const {
+      balances: tvlByToken,
+      deltas: rawTvlDeltaByTokenByDate,
+      prices: pricedTokens,
+    } = await queries.getOverviewTvlBundle(chainId, thirtyDaysAgo);
 
     const tvlDeltaByTokenByDate = rawTvlDeltaByTokenByDate.map((row) =>
       normalizeTvlDeltaRow(row as TvlDeltaRow),
@@ -596,13 +597,16 @@ export const GetOverviewTvlChart = defineRoute(
     );
     const queries = await createQueries(c.env);
 
-    const [rows, tvlByToken, rawTvlDeltaByTokenByDate, pricedTokens] =
-      await Promise.all([
-        queries.getTvlChartRows(request),
-        queries.getTvlByToken(chainId),
-        queries.getTvlDeltaByTokenByDate(chainId, new Date(tvlDeltaDate)),
-        queries.listPricedErc20Tokens(chainId),
-      ]);
+    const {
+      rows,
+      balances: tvlByToken,
+      deltas: rawTvlDeltaByTokenByDate,
+      prices: pricedTokens,
+    } = await queries.getOverviewTvlBundle(
+      chainId,
+      new Date(tvlDeltaDate),
+      request,
+    );
 
     const totalsByChain = tvlTotalsByChain(
       tvlByToken,
@@ -656,20 +660,15 @@ export const GetOverviewVolumeChart = defineRoute(
     const request = { chainId, ...chartWindow(timestamp) };
     const queries = await createQueries(c.env);
 
-    const [rows, rawVolumeByToken_24h, pricedTokens] = await Promise.all([
+    const [rows, rawVolumeByToken_24h] = await Promise.all([
       queries.getVolumeChartRows(request),
-      queries.getTotalVolume({
+      queries.getOverviewRollingVolume(
         chainId,
-        since: new Date(timestamp - 1000 * 60 * 60 * 24),
-        minVolumeUsd: 1000,
-      }),
-      queries.listPricedErc20Tokens(chainId),
+        new Date(timestamp - 86_400_000),
+      ),
     ]);
 
-    const totalsByChain = volumeTotalsByChain(
-      rawVolumeByToken_24h.map((row) => normalizeVolumeRow(row as VolumeRow)),
-      pricedTokens,
-    );
+    const totalsByChain = rollingVolumeTotalsByChain(rawVolumeByToken_24h);
 
     const response = {
       ...toUsdChart(rows, request.dates),
