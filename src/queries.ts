@@ -1856,11 +1856,11 @@ ORDER BY event_id DESC
         > & { chain_id: string })[];
       }[]
     >`
-      WITH balances AS MATERIALIZED (${this.getTvlByToken(chainId)}),
+      WITH overview_balances AS MATERIALIZED (${this.getTvlByToken(chainId)}),
       deltas AS MATERIALIZED (${this.getOverviewTvlDeltas(chainId, after)}),
-      keys AS (SELECT chain_id, token FROM balances UNION SELECT chain_id, token FROM deltas)
+      keys AS (SELECT chain_id, token FROM overview_balances UNION SELECT chain_id, token FROM deltas)
       SELECT
-        (SELECT COALESCE(json_agg(b), '[]') FROM (SELECT chain_id::text, token::text, balance::text FROM balances) b) AS balances,
+        (SELECT COALESCE(json_agg(b), '[]') FROM (SELECT chain_id::text, token::text, balance::text FROM overview_balances) b) AS balances,
         (SELECT COALESCE(json_agg(d), '[]') FROM (SELECT chain_id::text, token::text, date, delta::text FROM deltas) d) AS deltas,
         (SELECT COALESCE(json_agg(p), '[]') FROM (
           SELECT k.chain_id::text, k.token::text AS token_address, t.token_decimals, p.value AS usd_price
@@ -1872,7 +1872,7 @@ ORDER BY event_id DESC
           chart
             ? this.sql`(SELECT COALESCE(json_agg(c), '[]') FROM (
           SELECT chain_id::text, symbol, ui_multiplier, rank, date, usd, amount
-          FROM (${this.getTvlChartRows(chart)}) q
+          FROM (${queryTvlChartRows(this.sql, chart, true)}) q
         ) c)`
             : this.sql`'[]'::json`
         } AS rows

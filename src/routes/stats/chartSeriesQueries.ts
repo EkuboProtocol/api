@@ -176,9 +176,17 @@ const recentFromNow = () => new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
  * at the close of a day is its current balance minus the deltas of the days
  * after it.
  */
-export function queryTvlChartRows(sql: Db, request: ChartSeriesRequest) {
+export function queryTvlChartRows(
+  sql: Db,
+  request: ChartSeriesRequest,
+  useSharedBalances = false,
+) {
   return sql<ChartSeriesRow[]>`
     WITH days AS (${chartDays(sql, request)}),
+    ${
+      useSharedBalances
+        ? sql`balances AS (SELECT * FROM overview_balances),`
+        : sql`
     pools AS (
       SELECT pk.pool_key_id, pk.chain_id, pk.token0, pk.token1
       FROM pool_keys pk
@@ -192,7 +200,9 @@ export function queryTvlChartRows(sql: Db, request: ChartSeriesRequest) {
                                           (pools.token1, ptvl.balance1)) AS tb (token, balance)
       GROUP BY 1, 2
     ),
-    deltas AS (${
+    `
+    }
+    deltas AS MATERIALIZED (${
       usesOverviewRollup(request)
         ? sql`
       SELECT chain_id, token, day_start, amount AS delta
