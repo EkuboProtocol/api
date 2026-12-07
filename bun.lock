@@ -8,6 +8,7 @@
         "@cloudflare/workers-types": "5.20261124.1",
         "@ekubo/position-svg-generator": "^0.3.1",
         "@ekubo/sdk": "^0.0.10",
+        "@electric-sql/pglite": "0.5.17",
         "@hono/zod-openapi": "^1.6.3",
         "@types/bun": "^1.4.5",
         "@typescript/native": "npm:typescript@^7.0.2",
@@ -63,6 +64,8 @@
     "@ekubo/position-svg-generator": ["@ekubo/position-svg-generator@0.3.1", "", { "dependencies": { "pure-rand": "^6.0.2" } }, "sha512-E5drUcBP2xV/AGAO9Afbo0W88B1xPL+fcrfhO9wd8uktge0o3rv8haNQm2scYQnyaCouT9groibF7GoNjTyfqA=="],
 
     "@ekubo/sdk": ["@ekubo/sdk@0.0.10", "", {}, "sha512-lH+gA6MBkvdC4xwyv6sBulHrewj6tu3lwShSoorVe6YBsCnd7QZOmNQ175JIfi2cZXruZ28A25SiyJ+3Z+2trA=="],
+
+    "@electric-sql/pglite": ["@electric-sql/pglite@0.5.17", "", {}, "sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g=="],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
