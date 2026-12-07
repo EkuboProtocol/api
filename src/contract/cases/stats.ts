@@ -371,7 +371,6 @@ export const statsCases: ContractCase[] = [
           usd_price: 1.0001,
         },
       ]);
-      stubQuery("listPricedErc20Tokens", pricedTokens);
     },
   },
   {
