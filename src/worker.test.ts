@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, setSystemTime } from "bun:test";
+import { routeQueryParams } from "./router";
 import type { Env } from "./env";
 import { createWorker } from "./worker";
 
@@ -34,7 +35,7 @@ const app = {
   },
 };
 
-const worker = createWorker(app);
+const worker = createWorker(app, routeQueryParams);
 
 const body = (response: Response): Promise<unknown> => response.json();
 
@@ -135,12 +136,15 @@ describe("worker pair price ranges", () => {
 
   it("serves rolling windows from one aligned cache entry", async () => {
     const seen: string[] = [];
-    const recording = createWorker({
-      fetch: (request: Request) => {
-        seen.push(new URL(request.url).search);
-        return app.fetch();
+    const recording = createWorker(
+      {
+        fetch: (request: Request) => {
+          seen.push(new URL(request.url).search);
+          return app.fetch();
+        },
       },
-    });
+      routeQueryParams,
+    );
     const ctx = {
       waitUntil: () => {},
       passThroughOnException: () => {},
@@ -167,10 +171,35 @@ describe("worker cache key for unlisted parameters", () => {
     computed = 0;
   });
 
-  it("keys parameters outside the numeric list exactly as sent", async () => {
-    await run("https://api.test/tokens?newParam=0x0");
-    const { response } = await run("https://api.test/tokens?newParam=0");
-    expect(await body(response)).toEqual({ version: 2 });
+  it("ignores undeclared inputs even when another route declares the name", async () => {
+    for (const path of [
+      "/overview/tvl",
+      "/overview/tvl/chart",
+      "/overview/volume",
+      "/overview/volume/chart",
+    ]) {
+      const url = `https://api.test${path}`;
+      await run(`${url}?chainId=1`);
+      const { response } = await run(`${url}?chainId=0x1&search=eth&x=random`);
+      expect(await body(response)).toEqual({ version: computed });
+      await run(`${url}?chainId=2`);
+    }
+    expect(computed).toBe(8);
+  });
+
+  it("keeps declared inputs for the first matching dynamic route", async () => {
+    const url = "https://api.test/pair/1/0x1/0x2/tvl/chart";
+    await run(`${url}?coreAddress=0x3`);
+    await run(`${url}?coreAddress=0x3&chainId=2`);
+    await run(`${url}?coreAddress=0x4`);
+    expect(computed).toBe(2);
+  });
+
+  it("does not treat a repeated scalar as a valid single input", async () => {
+    const url = "https://api.test/overview/tvl";
+    await run(`${url}?chainId=1`);
+    await run(`${url}?chainId=1&chainId=1`);
+    expect(computed).toBe(2);
   });
 });
 
