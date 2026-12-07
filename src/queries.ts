@@ -1431,7 +1431,105 @@ FROM token_mint AS mint
     return rows[0] ?? null;
   }
 
-  public async getPoolPriceHistoryCandles({
+  public getPoolPriceHistoryCandles(args: {
+    poolKeyId: bigint;
+    start: Date;
+    end: Date;
+    intervalSeconds: number;
+  }) {
+    return args.intervalSeconds < 3600
+      ? this.getRawPoolPriceHistoryCandles(args)
+      : this.getHourlyPoolPriceHistoryCandles(args);
+  }
+
+  private async getHourlyPoolPriceHistoryCandles({
+    poolKeyId,
+    start,
+    end,
+    intervalSeconds,
+  }: {
+    poolKeyId: bigint;
+    start: Date;
+    end: Date;
+    intervalSeconds: number;
+  }) {
+    return this.sql.begin(async (sql) => {
+      // The planner overestimates parameterized edge scans and may spend
+      // hundreds of milliseconds compiling a query that reads very few rows.
+      await sql`SET LOCAL jit = off`;
+      return sql<
+        {
+          start: Date;
+          open_sqrt_ratio: string;
+          high_sqrt_ratio: string;
+          low_sqrt_ratio: string;
+          close_sqrt_ratio: string;
+          volume0: string;
+          volume1: string;
+          swap_count: string;
+        }[]
+      >`
+      -- Use the original chart bins and exact request bounds. A UTC hour can
+      -- be read from the summary only if it fits wholly inside one chart bin.
+      WITH bounds AS (
+        SELECT ${start}::timestamptz AS lo, ${end}::timestamptz AS hi,
+               ${intervalSeconds} * INTERVAL '1 sec' AS stride,
+               '2000-01-01 00:00:00'::timestamp::timestamptz AS chart_origin,
+               '2000-01-01 00:00:00+00'::timestamptz AS hour_origin
+      ), bins AS (
+        SELECT b.start, greatest(b.start, lo) AS lo,
+               least(b.start + stride, hi) AS hi,
+               CASE WHEN b.start + stride <= hi THEN b.start + stride
+                    ELSE hi + INTERVAL '1 microsecond' END AS exclusive_hi,
+               hour_origin
+        FROM bounds, LATERAL generate_series(date_bin(stride, lo, chart_origin), hi, stride) b(start)
+      ), slices AS (
+        SELECT start, lo, exclusive_hi,
+               date_bin(INTERVAL '1 hour', lo, hour_origin) +
+                 CASE WHEN date_bin(INTERVAL '1 hour', lo, hour_origin) = lo
+                      THEN INTERVAL '0 seconds' ELSE INTERVAL '1 hour' END AS first_hour,
+               date_bin(INTERVAL '1 hour', hi, hour_origin) AS past_last_hour
+        FROM bins
+      ), pieces AS (
+        SELECT s.start, h.hour AS time, 0::bigint AS event_id,
+               h.open_sqrt_ratio, h.high_sqrt_ratio, h.low_sqrt_ratio, h.close_sqrt_ratio,
+               h.volume0, h.volume1, h.swap_count
+        FROM slices s
+        CROSS JOIN LATERAL (
+          SELECT * FROM hourly_pool_price_history h
+          WHERE h.pool_key_id = ${poolKeyId}
+            AND h.hour >= s.first_hour AND h.hour < s.past_last_hour
+          OFFSET 0
+        ) h
+        UNION ALL
+        SELECT s.start, r.block_time, r.event_id,
+               r.sqrt_ratio_after, r.sqrt_ratio_after, r.sqrt_ratio_after, r.sqrt_ratio_after,
+               abs(r.delta0), abs(r.delta1), 1::bigint
+        FROM slices s
+        CROSS JOIN LATERAL (VALUES
+          (s.lo, least(s.first_hour, s.exclusive_hi)),
+          (greatest(s.first_hour, s.past_last_hour), s.exclusive_hi)
+        ) edge(lo, hi)
+        CROSS JOIN LATERAL (
+          SELECT block_time, event_id, sqrt_ratio_after, delta0, delta1 FROM swaps
+          WHERE pool_key_id = ${poolKeyId} AND edge.lo < edge.hi
+            AND block_time >= edge.lo AND block_time < edge.hi
+          OFFSET 0
+        ) r
+      )
+      SELECT start,
+             (array_agg(open_sqrt_ratio ORDER BY time, event_id))[1] AS open_sqrt_ratio,
+             max(high_sqrt_ratio) AS high_sqrt_ratio,
+             min(low_sqrt_ratio) AS low_sqrt_ratio,
+             (array_agg(close_sqrt_ratio ORDER BY time DESC, event_id DESC))[1] AS close_sqrt_ratio,
+             sum(volume0) AS volume0, sum(volume1) AS volume1, sum(swap_count)::bigint AS swap_count
+      FROM pieces
+      GROUP BY start ORDER BY start
+      `;
+    });
+  }
+
+  private async getRawPoolPriceHistoryCandles({
     poolKeyId,
     start,
     end,
