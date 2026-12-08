@@ -38,6 +38,43 @@ export function tokenSymbolMatches(sql: TokenSql, search?: string) {
     : sql`TRUE`;
 }
 
+function supportedOrigin(sql: TokenSql) {
+  return sql`o.origin = 'launchy' AND o.token_class = ANY(${`{${TOKEN_CLASSES.join(",")}}`}::numeric[])`;
+}
+
+function hasNoIndependentToken(sql: TokenSql) {
+  return sql`NOT EXISTS (
+    SELECT 1 FROM erc20_tokens t
+    WHERE t.chain_id = o.chain_id AND t.token_address = o.token_address
+  )`;
+}
+
+// Filter indexed creation symbols and shared metadata before probing the
+// canonical address view. A matching creation alone never proves origin.
+function matchingLaunchyOrigins(
+  sql: TokenSql,
+  addressCondition: Fragment,
+  search: string,
+) {
+  return sql`
+    WITH candidates AS MATERIALIZED (
+      SELECT chain_id, token_address, token_symbol FROM starknet_launchy_symbol_candidates_v1 o
+      WHERE chain_id = ${LAUNCHY_CHAIN_ID} AND ${addressCondition}
+        AND ${tokenSymbolMatches(sql, search)}
+        AND ${hasNoIndependentToken(sql)}
+    )
+    SELECT canonical.chain_id, canonical.token_address, canonical.name_word,
+      canonical.initial_supply, candidates.token_symbol
+    FROM candidates
+    CROSS JOIN LATERAL (
+      SELECT * FROM starknet_launchy_origin_v1 o
+      WHERE o.chain_id = candidates.chain_id AND o.token_address = candidates.token_address
+        AND ${supportedOrigin(sql)}
+      LIMIT 1
+    ) canonical
+  `;
+}
+
 // An independent token row always wins, even if it is below the caller's
 // visibility threshold. The anti-join must inspect the unfiltered table.
 export function launchyOnlyMetadata(
@@ -46,27 +83,23 @@ export function launchyOnlyMetadata(
   search?: string,
   pageSize?: number,
 ) {
-  return sql`
-    WITH missing AS MATERIALIZED (
-      SELECT o.chain_id, o.token_address, o.name_word, o.symbol_word, o.initial_supply
+  const missing = search?.trim()
+    ? matchingLaunchyOrigins(sql, addressCondition, search)
+    : sql`
+      SELECT o.chain_id, o.token_address, o.name_word, o.initial_supply,
+        ${shortString(sql, sql`o.symbol_word`)} AS token_symbol
       FROM starknet_launchy_origin_v1 o
-      WHERE o.chain_id = ${LAUNCHY_CHAIN_ID} AND o.origin = 'launchy'
-        AND o.token_class = ANY(${`{${TOKEN_CLASSES.join(",")}}`}::numeric[]) AND ${addressCondition}
-        AND NOT EXISTS (
-          SELECT 1 FROM erc20_tokens t
-          WHERE t.chain_id = o.chain_id AND t.token_address = o.token_address
-        )
-    )
-    SELECT * FROM (
-      SELECT o.chain_id, o.token_address,
-        ${shortString(sql, sql`o.name_word`)} AS token_name,
-        ${shortString(sql, sql`o.symbol_word`)} AS token_symbol,
-        18::int2 AS token_decimals, NULL::text AS logo_url,
-        ${LAUNCHY_ONLY_PRIORITY}::int2 AS visibility_priority,
-        -1::int2 AS sort_order, o.initial_supply AS total_supply
-      FROM missing o
-    ) launchy_only
-    WHERE ${tokenSymbolMatches(sql, search)}
+      WHERE o.chain_id = ${LAUNCHY_CHAIN_ID} AND ${supportedOrigin(sql)} AND ${addressCondition}
+        AND ${hasNoIndependentToken(sql)}
+    `;
+  return sql`
+    WITH missing AS MATERIALIZED (${missing})
+    SELECT o.chain_id, o.token_address,
+      ${shortString(sql, sql`o.name_word`)} AS token_name, o.token_symbol,
+      18::int2 AS token_decimals, NULL::text AS logo_url,
+      ${LAUNCHY_ONLY_PRIORITY}::int2 AS visibility_priority,
+      -1::int2 AS sort_order, o.initial_supply AS total_supply
+    FROM missing o
     ${pageSize === undefined ? sql`` : sql`ORDER BY token_address LIMIT ${pageSize}`}
   `;
 }

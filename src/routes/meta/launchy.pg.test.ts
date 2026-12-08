@@ -34,6 +34,10 @@ const fixture = `
   CREATE TABLE origin_fixture (chain_id bigint, token_address numeric, origin text, token_class numeric,
     name_word numeric, symbol_word numeric, initial_supply numeric, PRIMARY KEY (chain_id, token_address));
   CREATE VIEW starknet_launchy_origin_v1 AS SELECT * FROM origin_fixture;
+  CREATE TABLE starknet_launchy_symbol_candidates_v1 (
+    chain_id bigint, token_address numeric, token_symbol text,
+    PRIMARY KEY (chain_id, token_address)
+  );
 `;
 
 const word = (value: string) =>
@@ -56,8 +60,11 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
       [legacy, "Launchy", "Launchy"],
     ]) {
       await sql`INSERT INTO origin_fixture VALUES (${sn}, ${BigInt(address).toString()}, 'launchy', ${tokenClass}, ${word(name)}, ${word(symbol)}, 1e27)`;
+      await sql`INSERT INTO starknet_launchy_symbol_candidates_v1 VALUES (${sn}, ${BigInt(address).toString()}, ${symbol})`;
     }
     await sql`INSERT INTO origin_fixture VALUES (${sn}, 4, 'launchy', ${tokenClass}, 0, ${(2n ** 248n).toString()}, 0)`;
+    await sql`INSERT INTO starknet_launchy_symbol_candidates_v1 VALUES
+      (${sn}, 4, ${`0x1${"0".repeat(62)}`}), (${sn}, 5, 'SCAT')`;
     await sql`INSERT INTO erc20_tokens VALUES
       (${sn}, ${BigInt(legacy).toString()}, 'LAUNCHY', 'Curated Launchy', 18, ${logo}, 1, 7, NULL),
       (${sn}, ${BigInt(strk).toString()}, 'STRK', 'Starknet Token', 18, NULL, 3, 2, NULL),
@@ -113,6 +120,16 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
     ]);
     expect(await read(`${inclusive}&afterToken=${sn}:0x1`)).toEqual([fallback]);
     expect(await read(`${inclusive}&afterToken=${sn}:${scat}`)).toEqual([]);
+    for (const term of [" sc ", "cat", "s_at", "sc%t"]) {
+      expect(
+        await read(
+          `${list}&search=${encodeURIComponent(term)}&minVisibilityPriority=-1&afterToken=${sn}:0x1`,
+        ),
+      ).toEqual([fallback]);
+    }
+    expect(await read(`${list}&search=0x1&minVisibilityPriority=-1`)).toEqual([
+      invalid,
+    ]);
     expect(
       await read(`${inclusive}&afterToken=${sn}:0x1&includePrices=false`),
     ).toMatchObject([{ address: scat, tags: ["launchy"] }]);
@@ -151,5 +168,9 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
     expect(TokenType.parse(await read(exact)).tags).toBeUndefined();
     await sql`DELETE FROM erc20_tokens WHERE chain_id=${sn} AND token_address=${address}`;
     await read(exact, 404);
+    // The creation candidate can survive a launch rollback.
+    expect(
+      await read(`${search}&minVisibilityPriority=-1&afterToken=${sn}:0x1`),
+    ).toEqual([]);
   });
 });
