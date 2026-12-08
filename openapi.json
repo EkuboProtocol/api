@@ -163,8 +163,8 @@
                           "symbol": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 32,
-                            "description": "Symbol for the token"
+                            "maxLength": 65,
+                            "description": "Token symbol, or the raw hex word for an unrenderable Launchy symbol"
                           },
                           "decimals": {
                             "type": "integer",
@@ -199,8 +199,21 @@
                             "description": "The total supply of the token in units of 10^decimals raw units, before the multiplier"
                           },
                           "logo_url": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "format": "uri"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "launchy"
+                              ]
+                            },
+                            "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
                           },
                           "usd_price": {
                             "type": [
@@ -309,8 +322,8 @@
                           "symbol": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 32,
-                            "description": "Symbol for the token"
+                            "maxLength": 65,
+                            "description": "Token symbol, or the raw hex word for an unrenderable Launchy symbol"
                           },
                           "decimals": {
                             "type": "integer",
@@ -345,8 +358,21 @@
                             "description": "The total supply of the token in units of 10^decimals raw units, before the multiplier"
                           },
                           "logo_url": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "format": "uri"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "launchy"
+                              ]
+                            },
+                            "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
                           },
                           "bridgeInfos": {
                             "type": [
@@ -505,8 +531,8 @@
                       "symbol": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 32,
-                        "description": "Symbol for the token"
+                        "maxLength": 65,
+                        "description": "Token symbol, or the raw hex word for an unrenderable Launchy symbol"
                       },
                       "decimals": {
                         "type": "integer",
@@ -541,8 +567,21 @@
                         "description": "The total supply of the token in units of 10^decimals raw units, before the multiplier"
                       },
                       "logo_url": {
-                        "type": "string",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
                         "format": "uri"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "launchy"
+                          ]
+                        },
+                        "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
                       },
                       "usd_price": {
                         "type": [
@@ -901,8 +940,8 @@
                     "symbol": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 32,
-                      "description": "Symbol for the token"
+                      "maxLength": 65,
+                      "description": "Token symbol, or the raw hex word for an unrenderable Launchy symbol"
                     },
                     "decimals": {
                       "type": "integer",
@@ -937,8 +976,21 @@
                       "description": "The total supply of the token in units of 10^decimals raw units, before the multiplier"
                     },
                     "logo_url": {
-                      "type": "string",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "uri"
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "launchy"
+                        ]
+                      },
+                      "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
                     },
                     "usd_price": {
                       "type": [

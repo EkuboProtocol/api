@@ -49,8 +49,8 @@ export async function generateLimitOrderNft(
     sellTokenAddress,
     buyTokenAddress,
 
-    sellTokenSrc: sellToken?.logo_url,
-    buyTokenSrc: buyToken?.logo_url,
+    sellTokenSrc: sellToken?.logo_url ?? undefined,
+    buyTokenSrc: buyToken?.logo_url ?? undefined,
 
     sellTokenSymbol: sellToken?.symbol,
     buyTokenSymbol: buyToken?.symbol,

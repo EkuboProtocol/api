@@ -1,4 +1,4 @@
-import postgres, { type Sql } from "postgres";
+import postgres, { type Fragment, type Sql } from "postgres";
 import { Env } from "./env";
 import {
   queryHourlyPairOhlcHistory,
@@ -27,6 +27,14 @@ import {
   type LaunchListOptions,
   type LaunchReadOptions,
 } from "./routes/launches/queries";
+
+import {
+  LAUNCHY_CHAIN_ID,
+  LAUNCHY_ONLY_PRIORITY,
+  launchyOnlyMetadata,
+  tokenSymbolMatches,
+  withLaunchyOrigin,
+} from "./routes/meta/launchyQueries";
 
 type PositionHistoryRow = Awaited<
   ReturnType<Queries["getPositionHistory"]>
@@ -198,7 +206,7 @@ export interface RawErc20TokenRow {
   token_symbol: string;
   token_name: string;
   token_decimals: number;
-  logo_url: string;
+  logo_url: string | null;
   visibility_priority: number;
   sort_order: number;
   total_supply: string | null;
@@ -206,6 +214,7 @@ export interface RawErc20TokenRow {
   /** Effective UI multiplier, 18 decimals; null when the token has none. */
   ui_multiplier: string | null;
   bridge_infos: Record<string, RawBridgeInfo> | null;
+  launchy?: boolean | null;
 }
 
 export type BridgeRelationshipKind =
@@ -263,27 +272,46 @@ export class Queries {
     chainId?: bigint | null;
     search?: string;
   }) {
-    const afterTokenCondition =
-      afterToken === null
-        ? this.sql`TRUE`
-        : this.sql`(chain_id, token_address) > (${afterToken.chainId}, ${afterToken.address.toString()})`;
-    const trimmedSearch = search?.trim();
-    const searchCondition =
-      trimmedSearch && trimmedSearch.length > 0
-        ? this.sql`(token_symbol ILIKE ${trimmedSearch + "%"} OR token_symbol ILIKE ${"%" + trimmedSearch})`
-        : this.sql`TRUE`;
+    const sql = this.sql;
+    const afterTokenCondition = afterToken
+      ? sql`(chain_id, token_address) > (${afterToken.chainId}, ${afterToken.address.toString()})`
+      : sql`TRUE`;
+    const chainIdCondition = chainId ? sql`chain_id = ${chainId}` : sql`TRUE`;
+    const filters = sql`${chainIdCondition} AND visibility_priority >= ${minVisibilityPriority}
+      AND ${afterTokenCondition} AND ${tokenSymbolMatches(sql, search)}`;
+    const order = sql`ORDER BY visibility_priority DESC, chain_id, token_address LIMIT ${pageSize}`;
+    const includesStarknet = chainId == null || chainId === LAUNCHY_CHAIN_ID;
+    if (includesStarknet && minVisibilityPriority <= LAUNCHY_ONLY_PRIORITY) {
+      const launchCursor = afterToken
+        ? sql`(o.chain_id, o.token_address) > (${afterToken.chainId}, ${afterToken.address.toString()})`
+        : sql`TRUE`;
+      const page = sql`
+        SELECT chain_id, token_address, token_name, token_symbol, token_decimals,
+          logo_url, visibility_priority, sort_order, total_supply
+        FROM erc20_tokens WHERE ${filters} ${order}
+      `;
+      const fallback = launchyOnlyMetadata(sql, launchCursor, search, pageSize);
+      const selected = this.tokenDetails(sql`
+        (SELECT * FROM (${page}) AS existing UNION ALL SELECT * FROM (${fallback}) AS fallback
+          ${order})
+      `);
+      return withLaunchyOrigin(sql, selected);
+    }
+    const selected = this.tokenDetails(
+      sql`erc20_tokens`,
+      sql`WHERE ${filters} ${order}`,
+    );
+    return includesStarknet ? withLaunchyOrigin(sql, selected) : selected;
+  }
 
-    const chainIdCondition = chainId
-      ? this.sql`chain_id = ${chainId}`
-      : this.sql`TRUE`;
-
-    const rows = await this.sql<RawErc20TokenRow[]>`
-      SELECT 
+  private tokenDetails(source: Fragment, tail = this.sql``) {
+    return this.sql<RawErc20TokenRow[]>`
+      SELECT
         chain_id, token_address, token_symbol, token_name, token_decimals,
         logo_url, visibility_priority, sort_order, total_supply, p.value AS usd_price,
         m.ui_multiplier::TEXT AS ui_multiplier,
         bridge.bridge_infos AS bridge_infos
-      FROM erc20_tokens t
+      FROM ${source} t
       LEFT JOIN erc20_tokens_latest_price p USING (chain_id, token_address)
       LEFT JOIN erc20_tokens_effective_ui_multipliers m USING (chain_id, token_address)
       LEFT JOIN LATERAL (
@@ -302,14 +330,8 @@ export class Queries {
         WHERE br.source_chain_id = t.chain_id
           AND br.source_token_address = t.token_address
       ) AS bridge ON TRUE
-      WHERE ${chainIdCondition}
-        AND visibility_priority >= ${minVisibilityPriority}
-        AND ${afterTokenCondition}
-        AND ${searchCondition}
-      ORDER BY visibility_priority DESC, chain_id, token_address
-      LIMIT ${pageSize}
+      ${tail}
     `;
-    return rows;
   }
 
   public async listErc20TokenUsdPrices({
@@ -357,48 +379,37 @@ export class Queries {
   public async getErc20TokenByAddress({
     chainId,
     tokenAddress,
+    includeLaunchy = false,
   }: {
     chainId: bigint;
     tokenAddress: bigint;
+    includeLaunchy?: boolean;
   }) {
-    const rows = await this.sql<RawErc20TokenRow[]>`
-      SELECT 
-        chain_id,
-        token_address,
-        token_symbol,
-        token_name,
-        token_decimals,
-        logo_url,
-        visibility_priority,
-        sort_order,
-        total_supply,
-        p.value AS usd_price,
-        m.ui_multiplier::TEXT AS ui_multiplier,
-        bridge.bridge_infos AS bridge_infos
-      FROM erc20_tokens t
-      LEFT JOIN erc20_tokens_latest_price AS p USING (chain_id, token_address)
-      LEFT JOIN erc20_tokens_effective_ui_multipliers m USING (chain_id, token_address)
-      LEFT JOIN LATERAL (
-        SELECT jsonb_object_agg(
-          dest_chain_id,
-          jsonb_build_object(
-            'bridge_address', dest_token_address::TEXT,
-            'relationship', relationship,
-            'bridge_name', bridge_name,
-            'source_name', source_name,
-            'source_url', source_url,
-            'inferred_reverse', inferred_reverse
-          )
-        ) AS bridge_infos
-        FROM erc20_tokens_bridge_relationships br
-        WHERE br.source_chain_id = t.chain_id
-          AND br.source_token_address = t.token_address
-      ) AS bridge ON TRUE
-      WHERE chain_id = ${chainId.toString()}
-        AND token_address = ${tokenAddress.toString()};
-    `;
-
+    const sql = this.sql;
+    const filters = sql`WHERE chain_id = ${chainId.toString()}
+      AND token_address = ${tokenAddress.toString()}`;
+    const rows = await (includeLaunchy && chainId === LAUNCHY_CHAIN_ID
+      ? this.tokensWithLaunchyFallback(
+          filters,
+          sql`o.token_address = ${tokenAddress.toString()}`,
+        )
+      : this.tokenDetails(sql`erc20_tokens`, filters));
     return rows.length > 0 ? rows[0] : null;
+  }
+
+  private tokensWithLaunchyFallback(
+    filters: Fragment,
+    launchAddresses: Fragment,
+  ) {
+    const sql = this.sql;
+    const selected = this.tokenDetails(sql`
+      (SELECT chain_id, token_address, token_name, token_symbol, token_decimals,
+          logo_url, visibility_priority, sort_order, total_supply
+        FROM erc20_tokens ${filters}
+        UNION ALL
+        (${launchyOnlyMetadata(sql, launchAddresses)}))
+    `);
+    return withLaunchyOrigin(sql, selected);
   }
 
   public async getTokenUsdPriceHistory({
@@ -529,53 +540,27 @@ export class Queries {
 
   public async getErc20TokensByIds(
     ids: { chainId: bigint; tokenAddress: bigint }[],
+    includeLaunchy = false,
   ) {
-    if (ids.length === 0) {
-      return [];
-    }
-
-    const rows = await this.sql<RawErc20TokenRow[]>`
-      SELECT 
-        chain_id,
-        token_address,
-        token_symbol,
-        token_name,
-        token_decimals,
-        logo_url,
-        visibility_priority,
-        sort_order,
-        total_supply,
-        p.value AS usd_price,
-        m.ui_multiplier::TEXT AS ui_multiplier,
-        bridge.bridge_infos AS bridge_infos
-      FROM erc20_tokens t
-      LEFT JOIN erc20_tokens_latest_price AS p USING (chain_id, token_address)
-      LEFT JOIN erc20_tokens_effective_ui_multipliers m USING (chain_id, token_address)
-      LEFT JOIN LATERAL (
-        SELECT jsonb_object_agg(
-          dest_chain_id,
-          jsonb_build_object(
-            'bridge_address', dest_token_address::TEXT,
-            'relationship', relationship,
-            'bridge_name', bridge_name,
-            'source_name', source_name,
-            'source_url', source_url,
-            'inferred_reverse', inferred_reverse
-          )
-        ) AS bridge_infos
-        FROM erc20_tokens_bridge_relationships br
-        WHERE br.source_chain_id = t.chain_id
-          AND br.source_token_address = t.token_address
-      ) AS bridge ON TRUE
-      WHERE (chain_id, token_address) IN ${this.sql(
-        ids.map(
-          ({ chainId, tokenAddress }) =>
-            this.sql`(${chainId.toString()}, ${tokenAddress.toString()})`,
-        ) as any,
-      )}
-    `;
-
-    return rows;
+    if (ids.length === 0) return [];
+    const sql = this.sql;
+    const filters = sql`WHERE (chain_id, token_address) IN ${sql(
+      ids.map(
+        ({ chainId, tokenAddress }) =>
+          sql`(${chainId.toString()}, ${tokenAddress.toString()})`,
+      ) as any,
+    )}`;
+    const launchAddresses = includeLaunchy
+      ? ids
+          .filter(({ chainId }) => chainId === LAUNCHY_CHAIN_ID)
+          .map(({ tokenAddress }) => tokenAddress.toString())
+      : [];
+    return launchAddresses.length
+      ? this.tokensWithLaunchyFallback(
+          filters,
+          sql`o.token_address = ANY(${`{${launchAddresses.join(",")}}`}::numeric[])`,
+        )
+      : this.tokenDetails(sql`erc20_tokens`, filters);
   }
 
   public async getErc20TokenUsdPriceChanges(

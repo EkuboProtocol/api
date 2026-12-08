@@ -103,8 +103,8 @@ export async function generatePositionNft(
     token0Address: positionMetadata.token0,
     token1Address: positionMetadata.token1,
 
-    token0Src: token0?.logo_url,
-    token1Src: token1?.logo_url,
+    token0Src: token0?.logo_url ?? undefined,
+    token1Src: token1?.logo_url ?? undefined,
 
     formattedFeePercent: feeToPercent(
       positionMetadata.fee,
