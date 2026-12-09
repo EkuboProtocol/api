@@ -62,6 +62,8 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
       await sql`INSERT INTO origin_fixture VALUES (${sn}, ${BigInt(address).toString()}, 'launchy', ${tokenClass}, ${word(name)}, ${word(symbol)}, 1e27)`;
       await sql`INSERT INTO starknet_launchy_symbol_candidates_v1 VALUES (${sn}, ${BigInt(address).toString()}, ${symbol})`;
     }
+    // Equal numeric addresses can have different scales in the two sources.
+    await sql`UPDATE origin_fixture SET token_address = token_address + 0.0 WHERE token_address = ${BigInt(legacy).toString()}`;
     await sql`INSERT INTO origin_fixture VALUES (${sn}, 4, 'launchy', ${tokenClass}, 0, ${(2n ** 248n).toString()}, 0)`;
     await sql`INSERT INTO starknet_launchy_symbol_candidates_v1 VALUES
       (${sn}, 4, ${`0x1${"0".repeat(62)}`}), (${sn}, 5, 'SCAT')`;

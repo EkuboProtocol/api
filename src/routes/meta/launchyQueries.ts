@@ -106,18 +106,21 @@ export function launchyOnlyMetadata(
 }
 
 export function withLaunchyOrigin(sql: TokenSql, selected: Fragment) {
+  // Resolve the selected Starknet addresses once. An uncorrelated membership
+  // map avoids a generic plan pairing every selected row with every origin.
   return sql<RawErc20TokenRow[]>`
-    WITH selected AS MATERIALIZED (${selected}),
-    launchy AS (
-      SELECT chain_id, token_address, TRUE AS launchy
-      FROM starknet_launchy_origin_v1
-      WHERE chain_id = ${LAUNCHY_CHAIN_ID} AND origin = 'launchy'
-        AND token_address = ANY(ARRAY(
-          SELECT token_address FROM selected WHERE chain_id = ${LAUNCHY_CHAIN_ID}
-        ))
-    )
-    SELECT selected.*, launchy.launchy
-    FROM selected LEFT JOIN launchy USING (chain_id, token_address)
+    WITH selected AS MATERIALIZED (${selected})
+    SELECT selected.*,
+      CASE WHEN selected.chain_id = ${LAUNCHY_CHAIN_ID} THEN NULLIF(
+        (SELECT jsonb_object_agg(trim_scale(token_address)::text, TRUE)
+         FROM starknet_launchy_origin_v1
+         WHERE chain_id = ${LAUNCHY_CHAIN_ID} AND origin = 'launchy'
+           AND token_address = ANY(ARRAY(
+             SELECT token_address FROM selected WHERE chain_id = ${LAUNCHY_CHAIN_ID}
+           ))) ? trim_scale(selected.token_address)::text,
+        FALSE
+      ) END AS launchy
+    FROM selected
     ORDER BY visibility_priority DESC, chain_id, token_address
   `;
 }
