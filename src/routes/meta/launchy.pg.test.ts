@@ -24,7 +24,8 @@ const fixture = `
   CREATE TABLE erc20_tokens (
     chain_id bigint, token_address numeric, token_symbol varchar, token_name varchar,
     token_decimals smallint, logo_url text, visibility_priority smallint,
-    sort_order smallint, total_supply numeric, PRIMARY KEY (chain_id, token_address)
+    sort_order smallint, total_supply numeric,
+    launchy_origin boolean NOT NULL DEFAULT false, PRIMARY KEY (chain_id, token_address)
   );
   CREATE TABLE erc20_tokens_latest_price (chain_id bigint, token_address numeric, value float8);
   CREATE TABLE erc20_tokens_effective_ui_multipliers (chain_id bigint, token_address numeric, ui_multiplier numeric);
@@ -34,6 +35,20 @@ const fixture = `
   CREATE TABLE origin_fixture (chain_id bigint, token_address numeric, origin text, token_class numeric,
     name_word numeric, symbol_word numeric, initial_supply numeric, PRIMARY KEY (chain_id, token_address));
   CREATE VIEW starknet_launchy_origin_v1 AS SELECT * FROM origin_fixture;
+  -- Indexer migration 00150: triggers own erc20_tokens.launchy_origin.
+  CREATE FUNCTION set_launchy_origin() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    NEW.launchy_origin := EXISTS (SELECT 1 FROM starknet_launchy_origin_v1 o
+      WHERE o.chain_id = NEW.chain_id AND o.token_address = NEW.token_address);
+    RETURN NEW;
+  END $$;
+  CREATE TRIGGER set_launchy_origin BEFORE INSERT OR UPDATE OF chain_id, token_address, launchy_origin
+    ON erc20_tokens FOR EACH ROW EXECUTE FUNCTION set_launchy_origin();
+  CREATE FUNCTION refresh_launchy_origin() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    UPDATE erc20_tokens SET launchy_origin = launchy_origin;
+    RETURN NULL;
+  END $$;
+  CREATE TRIGGER refresh_launchy_origin AFTER INSERT OR UPDATE OR DELETE ON origin_fixture
+    FOR EACH STATEMENT EXECUTE FUNCTION refresh_launchy_origin();
   CREATE TABLE starknet_launchy_symbol_candidates_v1 (
     chain_id bigint, token_address numeric, token_symbol text,
     PRIMARY KEY (chain_id, token_address)
@@ -183,6 +198,13 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
     expect(
       await read(`${search}&minVisibilityPriority=-2&afterToken=${sn}:0x1`),
     ).toMatchObject([{ tags: ["launchy"], visibility_priority: -2 }]);
+    // A stale writer cannot assert origin on an untagged row.
+    await sql`UPDATE erc20_tokens SET launchy_origin = TRUE WHERE chain_id=${sn} AND token_address=${BigInt(strk).toString()}`;
+    expect(
+      TokenType.array()
+        .parse(await read(list))
+        .map((token) => token.tags),
+    ).toEqual([undefined, ["launchy"]]);
     await sql`DELETE FROM origin_fixture WHERE token_address=${address}`;
     expect(TokenType.parse(await read(exact)).tags).toBeUndefined();
     await sql`DELETE FROM erc20_tokens WHERE chain_id=${sn} AND token_address=${address}`;

@@ -1,5 +1,4 @@
 import type { Fragment, Sql } from "postgres";
-import type { RawErc20TokenRow } from "../../queries";
 
 export const LAUNCHY_CHAIN_ID = 0x534e5f4d41494en;
 export const LAUNCHY_ONLY_PRIORITY = -1;
@@ -99,28 +98,9 @@ export function launchyOnlyMetadata(
       ${shortString(sql, sql`o.name_word`)} AS token_name, o.token_symbol,
       18::int2 AS token_decimals, NULL::text AS logo_url,
       ${LAUNCHY_ONLY_PRIORITY}::int2 AS visibility_priority,
-      -1::int2 AS sort_order, o.initial_supply AS total_supply
+      -1::int2 AS sort_order, o.initial_supply AS total_supply,
+      TRUE AS launchy_origin
     FROM missing o
     ${pageSize === undefined ? sql`` : sql`ORDER BY token_address LIMIT ${pageSize}`}
-  `;
-}
-
-export function withLaunchyOrigin(sql: TokenSql, selected: Fragment) {
-  // Resolve the selected Starknet addresses once. An uncorrelated membership
-  // map avoids a generic plan pairing every selected row with every origin.
-  return sql<RawErc20TokenRow[]>`
-    WITH selected AS MATERIALIZED (${selected})
-    SELECT selected.*,
-      CASE WHEN selected.chain_id = ${LAUNCHY_CHAIN_ID} THEN NULLIF(
-        (SELECT jsonb_object_agg(trim_scale(token_address)::text, TRUE)
-         FROM starknet_launchy_origin_v1
-         WHERE chain_id = ${LAUNCHY_CHAIN_ID} AND origin = 'launchy'
-           AND token_address = ANY(ARRAY(
-             SELECT token_address FROM selected WHERE chain_id = ${LAUNCHY_CHAIN_ID}
-           ))) ? trim_scale(selected.token_address)::text,
-        FALSE
-      ) END AS launchy
-    FROM selected
-    ORDER BY visibility_priority DESC, chain_id, token_address
   `;
 }

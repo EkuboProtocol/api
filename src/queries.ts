@@ -33,7 +33,6 @@ import {
   LAUNCHY_ONLY_PRIORITY,
   launchyOnlyMetadata,
   tokenSymbolMatches,
-  withLaunchyOrigin,
 } from "./routes/meta/launchyQueries";
 
 type PositionHistoryRow = Awaited<
@@ -287,7 +286,7 @@ export class Queries {
         : sql`TRUE`;
       const page = sql`
         SELECT chain_id, token_address, token_name, token_symbol, token_decimals,
-          logo_url, visibility_priority, sort_order, total_supply
+          logo_url, visibility_priority, sort_order, total_supply, launchy_origin
         FROM erc20_tokens WHERE ${filters} ${order}
       `;
       // A full shared page sets an upper bound on where a priority -1
@@ -300,7 +299,7 @@ export class Queries {
         search,
         pageSize,
       );
-      const selected = this.tokenDetails(
+      return this.tokenDetails(
         sql`
         (WITH existing AS MATERIALIZED (${page}),
          cutoff AS MATERIALIZED (
@@ -313,16 +312,13 @@ export class Queries {
          )
          SELECT * FROM existing UNION ALL SELECT * FROM (${fallback}) AS fallback ${order})
       `,
-        sql``,
+        sql`ORDER BY visibility_priority DESC, chain_id, token_address`,
         chainId,
       );
-      return withLaunchyOrigin(sql, selected);
     }
-    const selected = this.tokenDetails(
-      sql`erc20_tokens`,
-      sql`WHERE ${filters} ${order}`,
-    );
-    return includesStarknet ? withLaunchyOrigin(sql, selected) : selected;
+    // Default-threshold pages never include Launchy-only rows, and shared rows
+    // carry their indexer-maintained origin flag, so this is the serving query.
+    return this.tokenDetails(sql`erc20_tokens`, sql`WHERE ${filters} ${order}`);
   }
 
   private tokenDetails(
@@ -339,7 +335,7 @@ export class Queries {
         chain_id, token_address, token_symbol, token_name, token_decimals,
         logo_url, visibility_priority, sort_order, total_supply, p.value AS usd_price,
         m.ui_multiplier::TEXT AS ui_multiplier,
-        bridge.bridge_infos AS bridge_infos
+        bridge.bridge_infos AS bridge_infos, t.launchy_origin AS launchy
       FROM ${source} t
       LEFT JOIN (SELECT * FROM erc20_tokens_latest_price ${chain}) p USING (chain_id, token_address)
       LEFT JOIN (SELECT * FROM erc20_tokens_effective_ui_multipliers ${chain}) m USING (chain_id, token_address)
@@ -414,31 +410,53 @@ export class Queries {
     tokenAddress: bigint;
     includeLaunchy?: boolean;
   }) {
-    const sql = this.sql;
-    const filters = sql`WHERE chain_id = ${chainId.toString()}
-      AND token_address = ${tokenAddress.toString()}`;
-    const rows = await (includeLaunchy && chainId === LAUNCHY_CHAIN_ID
-      ? this.tokensWithLaunchyFallback(
-          filters,
-          sql`o.token_address = ${tokenAddress.toString()}`,
-        )
-      : this.tokenDetails(sql`erc20_tokens`, filters));
+    const ids = [{ chainId, tokenAddress }];
+    const rows = await this.getErc20TokensByIds(ids, includeLaunchy);
     return rows.length > 0 ? rows[0] : null;
   }
 
-  private tokensWithLaunchyFallback(
-    filters: Fragment,
-    launchAddresses: Fragment,
+  private tokenIdFilter(ids: { chainId: bigint; tokenAddress: bigint }[]) {
+    const sql = this.sql;
+    if (ids.length === 1) {
+      return sql`WHERE chain_id = ${ids[0].chainId.toString()}
+        AND token_address = ${ids[0].tokenAddress.toString()}`;
+    }
+    return sql`WHERE (chain_id, token_address) IN ${sql(
+      ids.map(
+        ({ chainId, tokenAddress }) =>
+          sql`(${chainId.toString()}, ${tokenAddress.toString()})`,
+      ) as any,
+    )}`;
+  }
+
+  // Requested Starknet addresses with no shared row may be Launchy-only.
+  // Re-read them with the canonical fallback in one statement, so a row
+  // synced between the two reads is still returned exactly once.
+  private async launchyFallbackRows(
+    ids: { chainId: bigint; tokenAddress: bigint }[],
+    found: RawErc20TokenRow[],
   ) {
     const sql = this.sql;
-    const selected = this.tokenDetails(sql`
+    const listed = new Set(
+      found
+        .filter((row) => BigInt(row.chain_id) === LAUNCHY_CHAIN_ID)
+        .map((row) => BigInt(row.token_address)),
+    );
+    const missing = ids.filter(
+      ({ chainId, tokenAddress }) =>
+        chainId === LAUNCHY_CHAIN_ID && !listed.has(tokenAddress),
+    );
+    if (missing.length === 0) return [];
+    const addresses = missing.map(({ tokenAddress }) =>
+      tokenAddress.toString(),
+    );
+    return this.tokenDetails(sql`
       (SELECT chain_id, token_address, token_name, token_symbol, token_decimals,
-          logo_url, visibility_priority, sort_order, total_supply
-        FROM erc20_tokens ${filters}
+          logo_url, visibility_priority, sort_order, total_supply, launchy_origin
+        FROM erc20_tokens ${this.tokenIdFilter(missing)}
         UNION ALL
-        (${launchyOnlyMetadata(sql, launchAddresses)}))
+        (${launchyOnlyMetadata(sql, sql`o.token_address = ANY(${`{${addresses.join(",")}}`}::numeric[])`)}))
     `);
-    return withLaunchyOrigin(sql, selected);
   }
 
   public async getTokenUsdPriceHistory({
@@ -572,24 +590,13 @@ export class Queries {
     includeLaunchy = false,
   ) {
     if (ids.length === 0) return [];
-    const sql = this.sql;
-    const filters = sql`WHERE (chain_id, token_address) IN ${sql(
-      ids.map(
-        ({ chainId, tokenAddress }) =>
-          sql`(${chainId.toString()}, ${tokenAddress.toString()})`,
-      ) as any,
-    )}`;
-    const launchAddresses = includeLaunchy
-      ? ids
-          .filter(({ chainId }) => chainId === LAUNCHY_CHAIN_ID)
-          .map(({ tokenAddress }) => tokenAddress.toString())
-      : [];
-    return launchAddresses.length
-      ? this.tokensWithLaunchyFallback(
-          filters,
-          sql`o.token_address = ANY(${`{${launchAddresses.join(",")}}`}::numeric[])`,
-        )
-      : this.tokenDetails(sql`erc20_tokens`, filters);
+    // Listed tokens are read exactly as before; their origin is a stored flag.
+    const rows = await this.tokenDetails(
+      this.sql`erc20_tokens`,
+      this.tokenIdFilter(ids),
+    );
+    if (!includeLaunchy) return rows;
+    return [...rows, ...(await this.launchyFallbackRows(ids, rows))];
   }
 
   public async getErc20TokenUsdPriceChanges(
