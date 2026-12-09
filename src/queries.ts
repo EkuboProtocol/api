@@ -300,7 +300,8 @@ export class Queries {
         search,
         pageSize,
       );
-      const selected = this.tokenDetails(sql`
+      const selected = this.tokenDetails(
+        sql`
         (WITH existing AS MATERIALIZED (${page}),
          cutoff AS MATERIALIZED (
            SELECT
@@ -311,7 +312,10 @@ export class Queries {
            UNION ALL SELECT 9223372036854775807::bigint, 0::numeric WHERE (SELECT count(*) FROM existing) < ${pageSize}
          )
          SELECT * FROM existing UNION ALL SELECT * FROM (${fallback}) AS fallback ${order})
-      `);
+      `,
+        sql``,
+        chainId,
+      );
       return withLaunchyOrigin(sql, selected);
     }
     const selected = this.tokenDetails(
@@ -321,16 +325,24 @@ export class Queries {
     return includesStarknet ? withLaunchyOrigin(sql, selected) : selected;
   }
 
-  private tokenDetails(source: Fragment, tail = this.sql``) {
-    return this.sql<RawErc20TokenRow[]>`
+  private tokenDetails(
+    source: Fragment,
+    tail = this.sql``,
+    chainId?: bigint | null,
+  ) {
+    const sql = this.sql;
+    // The union's page hides its chain constraint from the planner. Keep
+    // price and multiplier lookups on the requested chain explicitly.
+    const chain = chainId == null ? sql`` : sql`WHERE chain_id = ${chainId}`;
+    return sql<RawErc20TokenRow[]>`
       SELECT
         chain_id, token_address, token_symbol, token_name, token_decimals,
         logo_url, visibility_priority, sort_order, total_supply, p.value AS usd_price,
         m.ui_multiplier::TEXT AS ui_multiplier,
         bridge.bridge_infos AS bridge_infos
       FROM ${source} t
-      LEFT JOIN erc20_tokens_latest_price p USING (chain_id, token_address)
-      LEFT JOIN erc20_tokens_effective_ui_multipliers m USING (chain_id, token_address)
+      LEFT JOIN (SELECT * FROM erc20_tokens_latest_price ${chain}) p USING (chain_id, token_address)
+      LEFT JOIN (SELECT * FROM erc20_tokens_effective_ui_multipliers ${chain}) m USING (chain_id, token_address)
       LEFT JOIN LATERAL (
         SELECT jsonb_object_agg(
           dest_chain_id,
