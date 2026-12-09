@@ -147,6 +147,23 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
     ).toHaveLength(0);
   });
 
+  test("an inclusive page preserves priority and lets tied fallback addresses compete", async () => {
+    const inclusiveList = `${list}&minVisibilityPriority=-1`;
+    const all = TokenType.array().parse(await read(inclusiveList));
+    expect(all.map((token) => BigInt(token.address))).toEqual([
+      BigInt(strk),
+      BigInt(legacy),
+      1n,
+      4n,
+      BigInt(scat),
+    ]);
+    for (const size of [1, 2, 3, 4, 5, 6]) {
+      expect(await read(`${inclusiveList}&pageSize=${size}`)).toEqual(
+        all.slice(0, size),
+      );
+    }
+  });
+
   test("sync parity, stricter independent priority and reorg detagging", async () => {
     const before = await read(exact);
     const address = BigInt(scat).toString();

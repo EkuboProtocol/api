@@ -54,10 +54,10 @@ function hasNoIndependentToken(sql: TokenSql) {
 function matchingLaunchyOrigins(
   sql: TokenSql,
   addressCondition: Fragment,
-  search: string,
+  search?: string,
 ) {
   return sql`
-    WITH candidates AS MATERIALIZED (
+    WITH candidates AS NOT MATERIALIZED (
       SELECT chain_id, token_address, token_symbol FROM starknet_launchy_symbol_candidates_v1 o
       WHERE chain_id = ${LAUNCHY_CHAIN_ID} AND ${addressCondition}
         AND ${tokenSymbolMatches(sql, search)}
@@ -83,9 +83,10 @@ export function launchyOnlyMetadata(
   search?: string,
   pageSize?: number,
 ) {
-  const missing = search?.trim()
-    ? matchingLaunchyOrigins(sql, addressCondition, search)
-    : sql`
+  const missing =
+    pageSize !== undefined
+      ? matchingLaunchyOrigins(sql, addressCondition, search)
+      : sql`
       SELECT o.chain_id, o.token_address, o.name_word, o.initial_supply,
         ${shortString(sql, sql`o.symbol_word`)} AS token_symbol
       FROM starknet_launchy_origin_v1 o
@@ -93,7 +94,7 @@ export function launchyOnlyMetadata(
         AND ${hasNoIndependentToken(sql)}
     `;
   return sql`
-    WITH missing AS MATERIALIZED (${missing})
+    WITH missing AS NOT MATERIALIZED (${missing})
     SELECT o.chain_id, o.token_address,
       ${shortString(sql, sql`o.name_word`)} AS token_name, o.token_symbol,
       18::int2 AS token_decimals, NULL::text AS logo_url,

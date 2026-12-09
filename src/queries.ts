@@ -290,10 +290,27 @@ export class Queries {
           logo_url, visibility_priority, sort_order, total_supply
         FROM erc20_tokens WHERE ${filters} ${order}
       `;
-      const fallback = launchyOnlyMetadata(sql, launchCursor, search, pageSize);
+      // A full shared page sets an upper bound on where a priority -1
+      // fallback can rank. Equal-priority rows still compete by token ID.
+      const fallback = launchyOnlyMetadata(
+        sql,
+        sql`${launchCursor} AND (o.chain_id, o.token_address) < (
+          (SELECT chain_id FROM cutoff), (SELECT token_address FROM cutoff)
+        )`,
+        search,
+        pageSize,
+      );
       const selected = this.tokenDetails(sql`
-        (SELECT * FROM (${page}) AS existing UNION ALL SELECT * FROM (${fallback}) AS fallback
-          ${order})
+        (WITH existing AS MATERIALIZED (${page}),
+         cutoff AS MATERIALIZED (
+           SELECT
+             CASE WHEN visibility_priority > -1 THEN 0::bigint WHEN visibility_priority = -1 THEN chain_id ELSE 9223372036854775807::bigint END AS chain_id,
+             CASE WHEN visibility_priority = -1 THEN token_address ELSE 0::numeric END AS token_address
+           FROM (SELECT visibility_priority, chain_id, token_address FROM existing
+             ORDER BY visibility_priority DESC, chain_id, token_address OFFSET ${pageSize - 1}) last_row
+           UNION ALL SELECT 9223372036854775807::bigint, 0::numeric WHERE (SELECT count(*) FROM existing) < ${pageSize}
+         )
+         SELECT * FROM existing UNION ALL SELECT * FROM (${fallback}) AS fallback ${order})
       `);
       return withLaunchyOrigin(sql, selected);
     }
