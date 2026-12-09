@@ -50,7 +50,13 @@ export const TokenType = z
   .object({
     chain_id: z.string(),
     name: z.string().describe("Name of the token").min(1).max(100),
-    symbol: z.string().describe("Symbol for the token").min(1).max(32),
+    symbol: z
+      .string()
+      .min(1)
+      .max(65)
+      .describe(
+        "Token symbol, or the raw hex word for an unrenderable Launchy symbol",
+      ),
     decimals: z
       .number()
       .describe("The number of decimals used for display of token balances")
@@ -89,7 +95,13 @@ export const TokenType = z
         .int()
         .gte(0),
     ),
-    logo_url: z.optional(z.url()),
+    logo_url: z.url().nullable().optional(),
+    tags: z
+      .array(z.literal("launchy"))
+      .optional()
+      .describe(
+        "Canonical launch origin, not verification or visibility. Omitted when no origin is known.",
+      ),
     usd_price: z.nullable(
       z
         .number()
@@ -156,6 +168,7 @@ function buildTokenInfo(row: RawErc20TokenRow): TokenInfo {
   const decimals = Number(row.token_decimals);
 
   return {
+    ...(row.launchy ? { tags: ["launchy"] as const } : {}),
     chain_id: toHex(row.chain_id),
     name: row.token_name,
     symbol: row.token_symbol,
@@ -178,10 +191,12 @@ export async function getTokenByAddress(
   queries: Queries,
   chainId: bigint,
   address: string | bigint,
+  includeLaunchy = false,
 ): Promise<TokenInfo | null> {
   const row = await queries.getErc20TokenByAddress({
     chainId,
     tokenAddress: BigInt(address),
+    ...(includeLaunchy ? { includeLaunchy } : {}),
   });
 
   return row ? buildTokenInfo(row) : null;
@@ -596,7 +611,7 @@ export const BatchGetTokens = defineRoute(
       ).values(),
     );
 
-    const rows = await queries.getErc20TokensByIds(uniqueTokenIds);
+    const rows = await queries.getErc20TokensByIds(uniqueTokenIds, true);
     const tokensByKey = new Map(
       rows.map((row) => [
         buildTokenIdentifierKey(row.chain_id, BigInt(row.token_address)),
@@ -644,7 +659,7 @@ export const GetToken = defineRoute(
     const { chainId, tokenAddress } = c.req.valid("param");
     const queries = await createQueries(c.env);
 
-    const token = await getTokenByAddress(queries, chainId, tokenAddress);
+    const token = await getTokenByAddress(queries, chainId, tokenAddress, true);
 
     if (!token) {
       throw new StatusError(404, "Token not found");
