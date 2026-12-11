@@ -186,7 +186,7 @@ export function openApiDocument() {
       },
     },
     externalDocs: {
-      url: "https://docs.ekubo.org",
+      url: "https://ekubo.org/docs/",
       description: "Official documentation",
     },
     servers: [

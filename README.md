@@ -1,6 +1,6 @@
 # Ekubo API
 
-This repository contains the code for the [Ekubo API](https://docs.ekubo.org/integration-guides/reference/ekubo-api), which powers all aspects of the [interface](https://app.ekubo.org/).
+This repository contains the code for the [Ekubo API](https://ekubo.org/docs/api/), which powers all aspects of the [interface](https://app.ekubo.org/).
 
 # Running local
 
