@@ -210,10 +210,11 @@
                             "items": {
                               "type": "string",
                               "enum": [
-                                "launchy"
+                                "launchy",
+                                "qubyt"
                               ]
                             },
-                            "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
+                            "description": "Launch origin (launchy: canonical Launchy factory; qubyt: Qubyt launchpad, from the token list), not verification or visibility. Omitted when no origin is known."
                           },
                           "usd_price": {
                             "type": [
@@ -369,10 +370,11 @@
                             "items": {
                               "type": "string",
                               "enum": [
-                                "launchy"
+                                "launchy",
+                                "qubyt"
                               ]
                             },
-                            "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
+                            "description": "Launch origin (launchy: canonical Launchy factory; qubyt: Qubyt launchpad, from the token list), not verification or visibility. Omitted when no origin is known."
                           },
                           "bridgeInfos": {
                             "type": [
@@ -578,10 +580,11 @@
                         "items": {
                           "type": "string",
                           "enum": [
-                            "launchy"
+                            "launchy",
+                            "qubyt"
                           ]
                         },
-                        "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
+                        "description": "Launch origin (launchy: canonical Launchy factory; qubyt: Qubyt launchpad, from the token list), not verification or visibility. Omitted when no origin is known."
                       },
                       "usd_price": {
                         "type": [
@@ -987,10 +990,11 @@
                       "items": {
                         "type": "string",
                         "enum": [
-                          "launchy"
+                          "launchy",
+                          "qubyt"
                         ]
                       },
-                      "description": "Canonical launch origin, not verification or visibility. Omitted when no origin is known."
+                      "description": "Launch origin (launchy: canonical Launchy factory; qubyt: Qubyt launchpad, from the token list), not verification or visibility. Omitted when no origin is known."
                     },
                     "usd_price": {
                       "type": [

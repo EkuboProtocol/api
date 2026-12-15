@@ -46,6 +46,10 @@ const BridgeInfoType = z.object({
 });
 type BridgeInfo = z.infer<typeof BridgeInfoType>;
 
+// Known origin tags, in the order they are emitted.
+export const TOKEN_TAGS = ["launchy", "qubyt"] as const;
+export type TokenTag = (typeof TOKEN_TAGS)[number];
+
 export const TokenType = z
   .object({
     chain_id: z.string(),
@@ -97,10 +101,10 @@ export const TokenType = z
     ),
     logo_url: z.url().nullable().optional(),
     tags: z
-      .array(z.literal("launchy"))
+      .array(z.enum(TOKEN_TAGS))
       .optional()
       .describe(
-        "Canonical launch origin, not verification or visibility. Omitted when no origin is known.",
+        "Launch origin (launchy: canonical Launchy factory; qubyt: Qubyt launchpad, from the token list), not verification or visibility. Omitted when no origin is known.",
       ),
     usd_price: z.nullable(
       z
@@ -164,11 +168,23 @@ function formatBridgeInfos(
   return result;
 }
 
+// launchy comes only from the indexer-owned launchy_origin flag; list_tags
+// may add other known origins but can never assert launchy.
+export function tokenTags(
+  row: Pick<RawErc20TokenRow, "launchy" | "list_tags">,
+): TokenTag[] {
+  const listed = new Set(row.list_tags ?? []);
+  return TOKEN_TAGS.filter((tag) =>
+    tag === "launchy" ? row.launchy === true : listed.has(tag),
+  );
+}
+
 function buildTokenInfo(row: RawErc20TokenRow): TokenInfo {
   const decimals = Number(row.token_decimals);
+  const tags = tokenTags(row);
 
   return {
-    ...(row.launchy ? { tags: ["launchy"] as const } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
     chain_id: toHex(row.chain_id),
     name: row.token_name,
     symbol: row.token_symbol,

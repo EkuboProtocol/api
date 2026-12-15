@@ -99,7 +99,7 @@ export function launchyOnlyMetadata(
       18::int2 AS token_decimals, NULL::text AS logo_url,
       ${LAUNCHY_ONLY_PRIORITY}::int2 AS visibility_priority,
       -1::int2 AS sort_order, o.initial_supply AS total_supply,
-      TRUE AS launchy_origin
+      TRUE AS launchy_origin, '{}'::text[] AS list_tags
     FROM missing o
     ${pageSize === undefined ? sql`` : sql`ORDER BY token_address LIMIT ${pageSize}`}
   `;

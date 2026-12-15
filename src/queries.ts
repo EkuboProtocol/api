@@ -214,6 +214,8 @@ export interface RawErc20TokenRow {
   ui_multiplier: string | null;
   bridge_infos: Record<string, RawBridgeInfo> | null;
   launchy?: boolean | null;
+  /** Origin tags written by the token-list sync; unknown values are ignored. */
+  list_tags?: string[] | null;
 }
 
 export type BridgeRelationshipKind =
@@ -286,7 +288,8 @@ export class Queries {
         : sql`TRUE`;
       const page = sql`
         SELECT chain_id, token_address, token_name, token_symbol, token_decimals,
-          logo_url, visibility_priority, sort_order, total_supply, launchy_origin
+          logo_url, visibility_priority, sort_order, total_supply, launchy_origin,
+          list_tags
         FROM erc20_tokens WHERE ${filters} ${order}
       `;
       // A full shared page sets an upper bound on where a priority -1
@@ -329,13 +332,16 @@ export class Queries {
     const sql = this.sql;
     // The union's page hides its chain constraint from the planner. Keep
     // price and multiplier lookups on the requested chain explicitly.
+    // The client skips type fetching, so text[] arrives unparsed; read
+    // list_tags as jsonb instead.
     const chain = chainId == null ? sql`` : sql`WHERE chain_id = ${chainId}`;
     return sql<RawErc20TokenRow[]>`
       SELECT
         chain_id, token_address, token_symbol, token_name, token_decimals,
         logo_url, visibility_priority, sort_order, total_supply, p.value AS usd_price,
         m.ui_multiplier::TEXT AS ui_multiplier,
-        bridge.bridge_infos AS bridge_infos, t.launchy_origin AS launchy
+        bridge.bridge_infos AS bridge_infos, t.launchy_origin AS launchy,
+        to_jsonb(t.list_tags) AS list_tags
       FROM ${source} t
       LEFT JOIN (SELECT * FROM erc20_tokens_latest_price ${chain}) p USING (chain_id, token_address)
       LEFT JOIN (SELECT * FROM erc20_tokens_effective_ui_multipliers ${chain}) m USING (chain_id, token_address)
@@ -452,7 +458,8 @@ export class Queries {
     );
     return this.tokenDetails(sql`
       (SELECT chain_id, token_address, token_name, token_symbol, token_decimals,
-          logo_url, visibility_priority, sort_order, total_supply, launchy_origin
+          logo_url, visibility_priority, sort_order, total_supply, launchy_origin,
+          list_tags
         FROM erc20_tokens ${this.tokenIdFilter(missing)}
         UNION ALL
         (${launchyOnlyMetadata(sql, sql`o.token_address = ANY(${`{${addresses.join(",")}}`}::numeric[])`)}))

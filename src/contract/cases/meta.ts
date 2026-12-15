@@ -20,6 +20,8 @@ export const metaCases: ContractCase[] = [
           total_supply: null,
           usd_price: null,
           bridge_infos: null,
+          launchy: true,
+          list_tags: ["qubyt", "launchy", "unknown"],
         }),
         tokenRow({
           token_address: "1056388564648119647376901457999504815167941927936",
@@ -37,7 +39,11 @@ export const metaCases: ContractCase[] = [
     stub: () =>
       stubQuery("getErc20TokensByIds", [
         tokenRow(),
-        tokenRow({ token_address: WETH_DECIMAL, token_symbol: "WETH" }),
+        tokenRow({
+          token_address: WETH_DECIMAL,
+          token_symbol: "WETH",
+          list_tags: ["qubyt"],
+        }),
       ]),
   },
   {
