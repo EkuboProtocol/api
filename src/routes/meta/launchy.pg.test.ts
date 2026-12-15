@@ -25,7 +25,9 @@ const fixture = `
     chain_id bigint, token_address numeric, token_symbol varchar, token_name varchar,
     token_decimals smallint, logo_url text, visibility_priority smallint,
     sort_order smallint, total_supply numeric,
-    launchy_origin boolean NOT NULL DEFAULT false, PRIMARY KEY (chain_id, token_address)
+    launchy_origin boolean NOT NULL DEFAULT false,
+    -- Token-list sync writes export origin tags here (indexer list_tags migration).
+    list_tags text[] NOT NULL DEFAULT '{}', PRIMARY KEY (chain_id, token_address)
   );
   CREATE TABLE erc20_tokens_latest_price (chain_id bigint, token_address numeric, value float8);
   CREATE TABLE erc20_tokens_effective_ui_multipliers (chain_id bigint, token_address numeric, ui_multiplier numeric);
@@ -178,6 +180,39 @@ describe.skipIf(!pg)("canonical Launchy token HTTP reads", () => {
       expect(await read(`${inclusiveList}&pageSize=${size}`)).toEqual(
         all.slice(0, size),
       );
+    }
+  });
+
+  test("list tags add known origins but never launchy", async () => {
+    const legacyAddress = BigInt(legacy).toString();
+    const strkAddress = BigInt(strk).toString();
+    await sql`UPDATE erc20_tokens SET list_tags = '{qubyt,launchy,qubyt,bogus}'
+      WHERE chain_id = ${sn} AND token_address IN (${legacyAddress}, ${strkAddress})`;
+    try {
+      const defaults = TokenType.array().parse(await read(list));
+      expect(defaults.map((token) => [token.address, token.tags])).toEqual([
+        [strk, ["qubyt"]],
+        [legacy, ["launchy", "qubyt"]],
+      ]);
+      const inclusive = TokenType.array().parse(
+        await read(`${list}&minVisibilityPriority=-1`),
+      );
+      expect(inclusive.map((token) => token.tags)).toEqual([
+        ["qubyt"],
+        ["launchy", "qubyt"],
+        undefined,
+        ["launchy"],
+        ["launchy"],
+      ]);
+      const batch = TokenType.array().parse(
+        await read(`/tokens/batch?id=${sn}:${strk}&id=${sn}:${scat}`),
+      );
+      expect(batch.map((token) => token.tags)).toEqual([
+        ["qubyt"],
+        ["launchy"],
+      ]);
+    } finally {
+      await sql`UPDATE erc20_tokens SET list_tags = '{}'`;
     }
   });
 
