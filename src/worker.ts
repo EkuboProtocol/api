@@ -28,6 +28,7 @@ export const NUMERIC_QUERY_PARAMS: ReadonlySet<string> = new Set([
   "fromBlock",
   "interval",
   "limit",
+  "manager",
   "minVisibilityPriority",
   "owner",
   "page",

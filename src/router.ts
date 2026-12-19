@@ -64,7 +64,12 @@ import {
   ListTopDelegates,
   ListVotesOnProposal,
 } from "./routes/governance";
-import { ListLimitOrders } from "./routes/limit";
+import {
+  GetLimitOrderNftImage,
+  GetLimitOrderNftMetadata,
+  ListEvmOwnerLimitOrders,
+  ListLimitOrders,
+} from "./routes/limit";
 import { GetNftImage, GetNftMetadata } from "./routes/nft";
 import {
   GetAuctionNftImage,
@@ -141,6 +146,9 @@ const routes: readonly ApiRoute[] = [
   BatchListTwapOrders,
   ListTwapOrders,
   ListLimitOrders,
+  ListEvmOwnerLimitOrders,
+  GetLimitOrderNftMetadata,
+  GetLimitOrderNftImage,
   GetPositionNftImage,
   GetNftMetadata,
   GetNftImage,
