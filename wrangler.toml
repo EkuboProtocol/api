@@ -15,6 +15,12 @@ region = "aws:us-east-1"
 [limits]
 cpu_ms = 5000
 
+# Workers Observability bills by GB ingested above 50 GB/month; sample 1% in
+# production and 100% in dev and preview.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [vars]
 # only used for running the api locally
 PG_CONNECTION_STRING = "postgresql://postgres:postgres@localhost:5432/postgres"
@@ -46,9 +52,9 @@ name = "IDENTITY_ADDRESS_LIMITER"
 namespace_id = "3114"
 simple = { limit = 10, period = 60 }
 
-[observability]
+[env.prod.observability]
 enabled = true
-head_sampling_rate = 1 # optional. default = 1.
+head_sampling_rate = 0.01
 
 # Preview: the same API on workers.dev, reading the production indexer
 # through the same Hyperdrive, plus wallet to X linking (src/routes/identity)
@@ -83,3 +89,7 @@ simple = { limit = 30, period = 60 }
 name = "IDENTITY_ADDRESS_LIMITER"
 namespace_id = "3116"
 simple = { limit = 10, period = 60 }
+
+[env.preview.observability]
+enabled = true
+head_sampling_rate = 1

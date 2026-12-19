@@ -17,7 +17,7 @@ export default defineConfig((ctx) => {
           },
           observability: {
             enabled: true,
-            headSamplingRate: 1,
+            headSamplingRate: 0.01,
           },
           domains: ["prod-api.ekubo.org"],
           env: {
