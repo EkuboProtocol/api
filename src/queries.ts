@@ -182,6 +182,29 @@ export interface LimitOrderMetadata {
   amount: string;
 }
 
+export interface EvmLimitOrderNftRow {
+  minted_tx_hash: string;
+  minted_timestamp: Date | null;
+  book: string;
+  token0: string;
+  token1: string;
+  is_token1: boolean;
+  level: number;
+  size: string;
+  removed: string;
+  filled: string;
+  last_tx_hash: string;
+}
+
+export interface EvmOwnerLimitOrderKeyRow {
+  id: string;
+  manager: string;
+  book: string;
+  token0: string;
+  token1: string;
+  is_token1: boolean;
+}
+
 export interface TwammPoolStateQueryResult {
   pool_key_id: string;
   token0: string;
@@ -4643,6 +4666,227 @@ ORDER BY po.token_id DESC
       rows,
       totalCount,
     };
+  }
+
+  private async hasEvmLimitOrderTables(): Promise<boolean> {
+    const rows = await this.sql<{ present: boolean }[]>`
+      SELECT (
+        to_regclass('limit_order_set_operations') IS NOT NULL
+        AND to_regclass('limit_order_set_batches') IS NOT NULL
+      ) AS present
+    `;
+    return rows[0]?.present === true;
+  }
+
+  public async getEvmLimitOrderNftMetadata(
+    tokenId: bigint,
+    nftAddress: bigint,
+    chainId: bigint,
+  ): Promise<EvmLimitOrderNftRow | null> {
+    if (!(await this.hasEvmLimitOrderTables())) {
+      return null;
+    }
+
+    const tokenIdStr = tokenId.toString();
+    const nftAddressStr = nftAddress.toString();
+
+    const rows = await this.sql<EvmLimitOrderNftRow[]>`
+      WITH ops AS (
+        SELECT
+          op.event_id,
+          op.op_index,
+          op.emitter,
+          op.token0,
+          op.token1,
+          op.is_token1,
+          op.level,
+          op.size,
+          op.previous_level,
+          op.removed,
+          op.filled,
+          b.transaction_hash,
+          b.block_number
+        FROM limit_order_set_operations AS op
+        JOIN limit_order_set_batches AS b
+          ON b.chain_id = op.chain_id
+         AND b.event_id = op.event_id
+        WHERE op.chain_id = ${chainId}
+          AND op.owner = ${nftAddressStr}
+          AND b.owner = ${nftAddressStr}
+          AND op.salt = ${tokenIdStr}
+      ),
+      first_op AS (
+        SELECT
+          ops.transaction_hash AS minted_tx_hash,
+          blk.block_time AS minted_timestamp
+        FROM ops
+        LEFT JOIN blocks AS blk
+          ON blk.chain_id = ${chainId}
+         AND blk.block_number = ops.block_number
+        ORDER BY ops.event_id ASC, ops.op_index ASC
+        LIMIT 1
+      ),
+      latest_per_key AS (
+        SELECT DISTINCT ON (ops.emitter, ops.token0, ops.token1, ops.is_token1)
+          ops.event_id,
+          ops.op_index,
+          ops.emitter AS book,
+          ops.token0,
+          ops.token1,
+          ops.is_token1,
+          COALESCE(
+            CASE
+              WHEN ops.size > 0 THEN ops.level
+              WHEN ops.removed > 0 OR ops.filled > 0 THEN ops.previous_level
+              ELSE NULL
+            END,
+            (
+              SELECT CASE
+                WHEN prev.size > 0 THEN prev.level
+                ELSE prev.previous_level
+              END
+              FROM ops AS prev
+              WHERE prev.emitter = ops.emitter
+                AND prev.token0 = ops.token0
+                AND prev.token1 = ops.token1
+                AND prev.is_token1 = ops.is_token1
+                AND (prev.size > 0 OR prev.removed > 0 OR prev.filled > 0)
+              ORDER BY prev.event_id DESC, prev.op_index DESC
+              LIMIT 1
+            ),
+            ops.level
+          ) AS level,
+          ops.size,
+          ops.removed,
+          ops.filled,
+          ops.transaction_hash AS last_tx_hash
+        FROM ops
+        ORDER BY
+          ops.emitter,
+          ops.token0,
+          ops.token1,
+          ops.is_token1,
+          ops.event_id DESC,
+          ops.op_index DESC
+      )
+      SELECT
+        first_op.minted_tx_hash::TEXT AS minted_tx_hash,
+        first_op.minted_timestamp,
+        latest_per_key.book::TEXT AS book,
+        latest_per_key.token0::TEXT AS token0,
+        latest_per_key.token1::TEXT AS token1,
+        latest_per_key.is_token1,
+        latest_per_key.level,
+        latest_per_key.size::TEXT AS size,
+        latest_per_key.removed::TEXT AS removed,
+        latest_per_key.filled::TEXT AS filled,
+        latest_per_key.last_tx_hash::TEXT AS last_tx_hash
+      FROM latest_per_key
+      CROSS JOIN first_op
+      ORDER BY
+        (latest_per_key.size > 0) DESC,
+        latest_per_key.event_id DESC,
+        latest_per_key.op_index DESC
+      LIMIT 1
+    `;
+
+    return rows[0] ?? null;
+  }
+
+  public async getEvmOwnerLimitOrderKeys({
+    chainId,
+    owner,
+    manager,
+  }: {
+    chainId: bigint;
+    owner: bigint;
+    manager: bigint | null;
+  }): Promise<EvmOwnerLimitOrderKeyRow[]> {
+    if (owner === 0n || !(await this.hasEvmLimitOrderTables())) {
+      return [];
+    }
+
+    const ownerStr = owner.toString();
+
+    if (manager !== null) {
+      const managerStr = manager.toString();
+      return this.sql<EvmOwnerLimitOrderKeyRow[]>`
+        WITH distinct_orders AS (
+          SELECT DISTINCT
+            op.salt,
+            b.owner AS manager,
+            b.emitter AS book,
+            b.token0,
+            b.token1,
+            op.is_token1
+          FROM nonfungible_token_owners AS nto
+          JOIN limit_order_set_operations AS op
+            ON op.chain_id = nto.chain_id
+           AND op.owner = nto.nft_address
+           AND op.salt = nto.token_id
+          JOIN limit_order_set_batches AS b
+            ON b.chain_id = op.chain_id
+           AND b.event_id = op.event_id
+           AND b.owner = nto.nft_address
+          WHERE nto.chain_id = ${chainId}
+            AND nto.nft_address = ${managerStr}
+            AND nto.current_owner = ${ownerStr}
+        )
+        SELECT
+          distinct_orders.salt::TEXT AS id,
+          distinct_orders.manager::TEXT AS manager,
+          distinct_orders.book::TEXT AS book,
+          distinct_orders.token0::TEXT AS token0,
+          distinct_orders.token1::TEXT AS token1,
+          distinct_orders.is_token1
+        FROM distinct_orders
+        ORDER BY
+          distinct_orders.salt ASC,
+          distinct_orders.token0 ASC,
+          distinct_orders.token1 ASC,
+          distinct_orders.is_token1 ASC,
+          distinct_orders.manager ASC,
+          distinct_orders.book ASC
+      `;
+    }
+
+    return this.sql<EvmOwnerLimitOrderKeyRow[]>`
+      WITH distinct_orders AS (
+        SELECT DISTINCT
+          op.salt,
+          b.owner AS manager,
+          b.emitter AS book,
+          b.token0,
+          b.token1,
+          op.is_token1
+        FROM nonfungible_token_owners AS nto
+        JOIN limit_order_set_operations AS op
+          ON op.chain_id = nto.chain_id
+         AND op.owner = nto.nft_address
+         AND op.salt = nto.token_id
+        JOIN limit_order_set_batches AS b
+          ON b.chain_id = op.chain_id
+         AND b.event_id = op.event_id
+         AND b.owner = nto.nft_address
+        WHERE nto.chain_id = ${chainId}
+          AND nto.current_owner = ${ownerStr}
+      )
+      SELECT
+        distinct_orders.salt::TEXT AS id,
+        distinct_orders.manager::TEXT AS manager,
+        distinct_orders.book::TEXT AS book,
+        distinct_orders.token0::TEXT AS token0,
+        distinct_orders.token1::TEXT AS token1,
+        distinct_orders.is_token1
+      FROM distinct_orders
+      ORDER BY
+        distinct_orders.salt ASC,
+        distinct_orders.token0 ASC,
+        distinct_orders.token1 ASC,
+        distinct_orders.is_token1 ASC,
+        distinct_orders.manager ASC,
+        distinct_orders.book ASC
+    `;
   }
 }
 

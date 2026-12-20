@@ -10420,6 +10420,429 @@
         }
       }
     },
+    "/limit-orders/evm/{chainId}/owners/{owner}": {
+      "get": {
+        "tags": [
+          "Limit Orders"
+        ],
+        "summary": "List EVM limit order keys by owner",
+        "description": "Returns all distinct (id, manager, book, token0, token1, is_token1) order keys ever set under LimitOrdersManager NFTs currently owned by the address on the chain",
+        "operationId": "get_ListEvmOwnerLimitOrders",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "title": "Chain ID",
+              "description": "EVM chain ID",
+              "format": "int64",
+              "minimum": 1,
+              "maximum": 9223372036854776000
+            },
+            "required": true,
+            "description": "EVM chain ID",
+            "name": "chainId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Address",
+              "description": "Current NFT owner address"
+            },
+            "required": true,
+            "description": "Current NFT owner address",
+            "name": "owner",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Address",
+              "description": "Optional LimitOrdersManager NFT contract address filter"
+            },
+            "required": false,
+            "description": "Optional LimitOrdersManager NFT contract address filter",
+            "name": "manager",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Distinct limit order keys for NFTs currently owned by the address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orders": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^\\d+$",
+                            "description": "LimitOrdersManager ERC721 uint256 token ID in decimal"
+                          },
+                          "manager": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "LimitOrdersManager NFT contract address"
+                          },
+                          "book": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "LimitOrders book contract address"
+                          },
+                          "token0": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "Lower sorted token address of the pair"
+                          },
+                          "token1": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "Higher sorted token address of the pair"
+                          },
+                          "is_token1": {
+                            "type": "boolean",
+                            "description": "True when selling token1 for token0; false when selling token0 for token1"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "manager",
+                          "book",
+                          "token0",
+                          "token1",
+                          "is_token1"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "orders"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/limit-orders/{chainId}/{nftAddress}/{id}": {
+      "get": {
+        "tags": [
+          "Limit Orders"
+        ],
+        "summary": "Get limit order NFT metadata",
+        "description": "Returns the ERC721 metadata for the given EVM LimitOrdersManager token ID",
+        "operationId": "get_GetLimitOrderNftMetadata",
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Numeric",
+              "description": "EVM chain ID for which to generate limit order NFT metadata"
+            },
+            "required": true,
+            "description": "EVM chain ID for which to generate limit order NFT metadata",
+            "name": "chainId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Address",
+              "description": "The address of the LimitOrdersManager NFT contract"
+            },
+            "required": true,
+            "description": "The address of the LimitOrdersManager NFT contract",
+            "name": "nftAddress",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Numeric",
+              "description": "The uint256 ERC721 token ID of the limit order NFT"
+            },
+            "required": true,
+            "description": "The uint256 ERC721 token ID of the limit order NFT",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The NFT metadata for the given limit order token ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "attributes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "trait_type": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "trait_type",
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "image",
+                    "attributes"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/limit-orders/{chainId}/{nftAddress}/{id}/image.svg": {
+      "get": {
+        "tags": [
+          "Limit Orders"
+        ],
+        "summary": "Get limit order NFT image",
+        "description": "Returns the generated SVG art for the given EVM LimitOrdersManager token ID",
+        "operationId": "get_GetLimitOrderNftImage",
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Numeric",
+              "description": "EVM chain ID for which to generate limit order NFT metadata"
+            },
+            "required": true,
+            "description": "EVM chain ID for which to generate limit order NFT metadata",
+            "name": "chainId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Address",
+              "description": "The address of the LimitOrdersManager NFT contract"
+            },
+            "required": true,
+            "description": "The address of the LimitOrdersManager NFT contract",
+            "name": "nftAddress",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[a-fA-F0-9]+$",
+                  "description": "A hexadecimal number"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+$",
+                  "description": "A decimal number"
+                }
+              ],
+              "title": "Numeric",
+              "description": "The uint256 ERC721 token ID of the limit order NFT"
+            },
+            "required": true,
+            "description": "The uint256 ERC721 token ID of the limit order NFT",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The limit order NFT SVG image"
+          },
+          "400": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/positions/{chainId}/{nftAddress}/{id}/image.svg": {
       "get": {
         "tags": [
