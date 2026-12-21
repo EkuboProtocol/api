@@ -42,14 +42,27 @@ const PositionTransferEventType = z.object({
   to_address: HexStringType,
 });
 
+// One NFT can hold positions in several pools and ranges, so each liquidity
+// and fee event names the one it belongs to.
+const PositionEventPoolShape = {
+  pool_id: HexStringType.describe("ID of the pool the event belongs to"),
+  bounds: z
+    .object({ lower: z.number(), upper: z.number() })
+    .describe("Tick range of the position the event belongs to"),
+};
+
 const PositionUpdateEventType = z.object({
   type: z.literal("update"),
   block_number: z.string(),
   transaction_hash: HexStringType,
   timestamp: PositionEventsTimestampType,
+  ...PositionEventPoolShape,
   liquidity_delta: z.string(),
   delta0: z.string(),
   delta1: z.string(),
+  sqrt_ratio: DecimalStringType.nullable().describe(
+    "Pool sqrt ratio at the update: the one left by the latest earlier swap, else the pool's initial one",
+  ),
 });
 
 const PositionCollectFeesEventType = z.object({
@@ -57,6 +70,7 @@ const PositionCollectFeesEventType = z.object({
   block_number: z.string(),
   transaction_hash: HexStringType,
   timestamp: PositionEventsTimestampType,
+  ...PositionEventPoolShape,
   delta0: z.string(),
   delta1: z.string(),
 });
@@ -506,6 +520,10 @@ const formatHistoryEvent: (
   delta0,
   delta1,
   reward_amount,
+  pool_id,
+  lower_bound,
+  upper_bound,
+  sqrt_ratio,
 }) =>
   type === 0
     ? {
@@ -522,9 +540,12 @@ const formatHistoryEvent: (
           block_number: block_number.toString(),
           transaction_hash: toHex(transaction_hash),
           timestamp,
+          pool_id: toHex(pool_id),
+          bounds: { lower: lower_bound, upper: upper_bound },
           liquidity_delta,
           delta0,
           delta1,
+          sqrt_ratio,
         }
       : type === 2
         ? {
@@ -532,6 +553,8 @@ const formatHistoryEvent: (
             block_number: block_number.toString(),
             transaction_hash: toHex(transaction_hash),
             timestamp,
+            pool_id: toHex(pool_id),
+            bounds: { lower: lower_bound, upper: upper_bound },
             delta0,
             delta1,
           }

@@ -182,8 +182,19 @@ const historyRow = (
     delta0: null,
     delta1: null,
     reward_amount: null,
+    pool_id: null,
+    lower_bound: null,
+    upper_bound: null,
+    sqrt_ratio: null,
     ...row,
   }) as unknown as QueryResult<"getPositionHistory">[number];
+
+// The pool and range a liquidity or fee event belongs to.
+const historyPool = {
+  pool_id: "291",
+  lower_bound: -887272,
+  upper_bound: 887272,
+};
 
 const eventId = (block: bigint, tx: bigint, event: bigint) =>
   -(1n << 63n) + 1n + (block << 32n) + (tx << 16n) + event;
@@ -302,11 +313,18 @@ export const nftCases: ContractCase[] = [
         }),
         historyRow({
           type: 1,
+          ...historyPool,
           liquidity_delta: "-123456789012",
           delta0: "-1000000",
           delta1: "-400000000000000",
+          sqrt_ratio: "340282366920938463463374607431768211456",
         }),
-        historyRow({ type: 2, delta0: "500", delta1: "200000000000" }),
+        historyRow({
+          type: 2,
+          ...historyPool,
+          delta0: "500",
+          delta1: "200000000000",
+        }),
         historyRow({ type: 3, reward_amount: "1000000000000000000" }),
       ]),
   },
@@ -323,7 +341,12 @@ export const nftCases: ContractCase[] = [
         lastNonemptyBlock: "21000000",
         rows: [
           {
-            ...historyRow({ type: 2, delta0: "500", delta1: "200" }),
+            ...historyRow({
+              type: 2,
+              ...historyPool,
+              delta0: "500",
+              delta1: "200",
+            }),
             event_id: -9133177723646775807n,
             last_nonempty_block: "21000000",
             block_number_snapshot: "21000000",
@@ -331,7 +354,12 @@ export const nftCases: ContractCase[] = [
             fork_counter: "0",
           },
           {
-            ...historyRow({ type: 2, delta0: "400", delta1: "100" }),
+            ...historyRow({
+              type: 2,
+              ...historyPool,
+              delta0: "400",
+              delta1: "100",
+            }),
             event_id: -9133177723646775808n,
             last_nonempty_block: "21000000",
             block_number_snapshot: "21000000",

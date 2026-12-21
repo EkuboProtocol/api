@@ -73,9 +73,8 @@ export function queryPositionHistoryPage<Row>(
       FROM anchored
       WHERE ${firstPage} OR last_nonempty_block IS NOT DISTINCT FROM ${lastNonemptyBlock}::bigint
     ), mints AS (
-      SELECT nft.token_id, nft.emitter, nlm.locker,
-             nft_token_salt(nlm.token_id_transform, nft.token_id) AS reward_salt,
-             nlm.token_id_transform IS NOT NULL AS has_transform
+      SELECT nft.emitter, nlm.locker,
+             nft_token_salt(nlm.token_id_transform, nft.token_id) AS salt
       FROM nonfungible_token_transfers nft
       CROSS JOIN bounds
       LEFT JOIN nft_locker_mappings nlm
@@ -83,19 +82,17 @@ export function queryPositionHistoryPage<Row>(
       WHERE nft.chain_id = ${chainId} AND nft.token_id = ${id}::numeric
         AND nft.from_address = 0 AND nft.block_number <= bounds.height
         AND (nft.emitter = ${locker}::numeric OR nlm.locker = ${locker}::numeric)
-    ), salts AS (
-      SELECT token_id AS salt FROM mints
-      UNION
-      SELECT reward_salt FROM mints WHERE has_transform
-    ), reward_keys AS (
-      SELECT DISTINCT reward_salt AS salt, COALESCE(locker, emitter) AS owner
-      FROM mints
+    ), positions AS (
+      -- The core position the NFT names: a locker and a salt. The salt alone
+      -- would also match the positions of other lockers.
+      SELECT DISTINCT COALESCE(locker, emitter) AS locker, salt FROM mints
     ), page AS (
       SELECT events.*, b.block_time AS timestamp
       FROM (
         SELECT 0 AS type, nft.event_id, nft.block_number, nft.transaction_hash,
                nft.from_address, nft.to_address, NULL::numeric AS liquidity_delta,
-               NULL::numeric AS delta0, NULL::numeric AS delta1, NULL::text AS reward_amount
+               NULL::numeric AS delta0, NULL::numeric AS delta1, NULL::text AS reward_amount,
+               NULL::bigint AS pool_key_id, NULL::int AS lower_bound, NULL::int AS upper_bound
         FROM nonfungible_token_transfers nft CROSS JOIN bounds
         WHERE nft.chain_id = ${chainId} AND nft.token_id = ${id}::numeric
           AND nft.from_address <> 0 AND nft.to_address <> 0
@@ -107,33 +104,47 @@ export function queryPositionHistoryPage<Row>(
           ))
         UNION ALL
         SELECT 1, pu.event_id, pu.block_number, pu.transaction_hash,
-               NULL, NULL, pu.liquidity_delta, pu.delta0, pu.delta1, NULL
+               NULL, NULL, pu.liquidity_delta, pu.delta0, pu.delta1, NULL,
+               pu.pool_key_id, pu.lower_bound, pu.upper_bound
         FROM position_updates pu CROSS JOIN bounds
         WHERE pu.chain_id = ${chainId} AND pu.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (pu.event_id, 1) < (bounds.last_id, bounds.last_type))
-          AND pu.salt IN (SELECT salt FROM salts)
+          AND (pu.locker, pu.salt) IN (SELECT locker, salt FROM positions)
         UNION ALL
         SELECT 2, pfc.event_id, pfc.block_number, pfc.transaction_hash,
-               NULL, NULL, NULL, pfc.delta0, pfc.delta1, NULL
+               NULL, NULL, NULL, pfc.delta0, pfc.delta1, NULL,
+               pfc.pool_key_id, pfc.lower_bound, pfc.upper_bound
         FROM position_fees_collected pfc CROSS JOIN bounds
         WHERE pfc.chain_id = ${chainId} AND pfc.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (pfc.event_id, 2) < (bounds.last_id, bounds.last_type))
-          AND pfc.salt IN (SELECT salt FROM salts)
+          AND (pfc.locker, pfc.salt) IN (SELECT locker, salt FROM positions)
         UNION ALL
         SELECT 3, vrc.event_id, vrc.block_number, vrc.transaction_hash,
-               NULL, NULL, NULL, NULL, NULL, vrc.amount::text
+               NULL, NULL, NULL, NULL, NULL, vrc.amount::text,
+               NULL, NULL, NULL
         FROM ve33_rewards_claimed vrc CROSS JOIN bounds
         WHERE vrc.chain_id = ${chainId} AND vrc.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (vrc.event_id, 3) < (bounds.last_id, bounds.last_type))
-          AND (vrc.salt, vrc.owner) IN (SELECT salt, owner FROM reward_keys)
+          AND (vrc.owner, vrc.salt) IN (SELECT locker, salt FROM positions)
       ) events
       JOIN blocks b ON b.chain_id = ${chainId} AND b.block_number = events.block_number
       ORDER BY events.event_id DESC, events.type DESC
       LIMIT ${limit + 1}
     )
     SELECT bounds.height::text AS block_number_snapshot, bounds.hash::text AS block_hash,
-           bounds.fork::text AS fork_counter, bounds.last_nonempty_block::text, page.*
+           bounds.fork::text AS fork_counter, bounds.last_nonempty_block::text, page.*,
+           pk.pool_id,
+           -- The pool price an update was made at: the price after the latest
+           -- earlier swap, else the initial one. Looked up for this page only.
+           CASE WHEN page.type = 1 THEN COALESCE(
+             (SELECT s.sqrt_ratio_after FROM swaps s
+              WHERE s.pool_key_id = page.pool_key_id AND s.event_id < page.event_id
+              ORDER BY s.event_id DESC LIMIT 1),
+             (SELECT pi.sqrt_ratio FROM pool_initializations pi
+              WHERE pi.pool_key_id = page.pool_key_id LIMIT 1)
+           ) END AS sqrt_ratio
     FROM bounds LEFT JOIN page ON true
+    LEFT JOIN pool_keys pk ON pk.pool_key_id = page.pool_key_id
     ORDER BY page.event_id DESC, page.type DESC
   `;
 }

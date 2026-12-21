@@ -906,141 +906,73 @@ FROM token_mint AS mint
     lockerAddress: bigint,
     chainId: bigint,
   ) {
+    type EventRow = {
+      transaction_hash: string;
+      timestamp: string;
+      block_number: bigint;
+    };
+    type NoTransfer = { from_address: null; to_address: null };
+    type NoPool = {
+      pool_id: null;
+      lower_bound: null;
+      upper_bound: null;
+      sqrt_ratio: null;
+    };
+    type InPool = { pool_id: string; lower_bound: number; upper_bound: number };
     const rows = await this.sql<
       (
-        | {
-            type: 0;
-            transaction_hash: string;
-            timestamp: string;
-            block_number: bigint;
-            from_address: string;
-            to_address: string;
-            liquidity_delta: null;
-            delta0: null;
-            delta1: null;
-            reward_amount: null;
-          }
-        | {
-            type: 1;
-            transaction_hash: string;
-            timestamp: string;
-            block_number: bigint;
-            from_address: null;
-            to_address: null;
-            liquidity_delta: string;
-            delta0: string;
-            delta1: string;
-            reward_amount: null;
-          }
-        | {
-            type: 2;
-            transaction_hash: string;
-            timestamp: string;
-            block_number: bigint;
-            from_address: null;
-            to_address: null;
-            liquidity_delta: null;
-            delta0: string;
-            delta1: string;
-            reward_amount: null;
-          }
-        | {
-            type: 3;
-            transaction_hash: string;
-            timestamp: string;
-            block_number: bigint;
-            from_address: null;
-            to_address: null;
-            liquidity_delta: null;
-            delta0: null;
-            delta1: null;
-            reward_amount: string;
-          }
+        | (EventRow &
+            NoPool & {
+              type: 0;
+              from_address: string;
+              to_address: string;
+              liquidity_delta: null;
+              delta0: null;
+              delta1: null;
+              reward_amount: null;
+            })
+        | (EventRow &
+            NoTransfer &
+            InPool & {
+              type: 1;
+              liquidity_delta: string;
+              delta0: string;
+              delta1: string;
+              sqrt_ratio: string | null;
+              reward_amount: null;
+            })
+        | (EventRow &
+            NoTransfer &
+            InPool & {
+              type: 2;
+              liquidity_delta: null;
+              delta0: string;
+              delta1: string;
+              sqrt_ratio: null;
+              reward_amount: null;
+            })
+        | (EventRow &
+            NoTransfer &
+            NoPool & {
+              type: 3;
+              liquidity_delta: null;
+              delta0: null;
+              delta1: null;
+              reward_amount: string;
+            })
       )[]
     >`
-      WITH transfers AS (
-        SELECT nft.transaction_hash,
-               b.block_time AS timestamp,
-               nft.block_number,
-               nft.from_address,
-               nft.to_address
+      -- The NFT names one core position: a locker and a salt. Matching on the
+      -- salt alone would also return the positions of other lockers.
+      WITH position AS (
+        SELECT DISTINCT COALESCE(nlm.locker, nft.emitter) AS locker,
+               nft_token_salt(nlm.token_id_transform, nft.token_id) AS salt
         FROM nonfungible_token_transfers AS nft
-                 JOIN blocks AS b ON b.block_number = nft.block_number
-                                  AND b.chain_id = nft.chain_id
-                 LEFT JOIN nft_locker_mappings as nlm ON nlm.nft_address = nft.emitter
-                                  AND nlm.chain_id = nft.chain_id
-        WHERE nft.token_id = ${tokenId.toString()}
-          AND nft.from_address != 0
-          AND nft.to_address != 0
-          AND nft.chain_id = ${chainId}
-          AND (
-            nft.emitter = ${lockerAddress.toString()}
-            OR nlm.locker = ${lockerAddress.toString()} 
-          )
-      ),
-      updates AS (
-        SELECT pu.transaction_hash,
-               b.block_time AS timestamp,
-               pu.block_number,
-               pu.liquidity_delta,
-               pu.delta0,
-               pu.delta1
-        FROM position_updates AS pu
-                 JOIN blocks AS b ON b.block_number = pu.block_number
-                                     AND b.chain_id = pu.chain_id
-                 JOIN nonfungible_token_transfers AS nft ON nft.token_id = ${tokenId.toString()}
-                                       AND nft.from_address = 0
-                                       AND nft.chain_id = pu.chain_id
                  LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
                                      AND nlm.chain_id = nft.chain_id
-        WHERE 
-          (pu.salt = nft.token_id
-            OR (nlm.token_id_transform IS NOT NULL AND pu.salt = nft_token_salt(nlm.token_id_transform, nft.token_id)))
-          AND pu.chain_id = ${chainId}
-          AND (
-            nft.emitter = ${lockerAddress.toString()}
-            OR nlm.locker = ${lockerAddress.toString()}
-          )
-      ),
-      fee_collections AS (
-        SELECT pfc.transaction_hash,
-               b.block_time AS timestamp,
-               pfc.block_number,
-               pfc.delta0,
-               pfc.delta1
-        FROM position_fees_collected AS pfc
-                 JOIN blocks AS b ON b.block_number = pfc.block_number
-                                     AND b.chain_id = pfc.chain_id
-                 JOIN nonfungible_token_transfers AS nft ON nft.token_id = ${tokenId.toString()}
-                                       AND nft.from_address = 0
-                                       AND nft.chain_id = pfc.chain_id
-                 LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
-                                     AND nlm.chain_id = nft.chain_id
-        WHERE (pfc.salt = nft.token_id
-            OR (nlm.token_id_transform IS NOT NULL AND pfc.salt = nft_token_salt(nlm.token_id_transform, nft.token_id)))
-
-          AND pfc.chain_id = ${chainId}
-          AND (
-            nft.emitter = ${lockerAddress.toString()}
-            OR nlm.locker = ${lockerAddress.toString()}
-          )
-      ),
-      reward_claims AS (
-        SELECT vrc.transaction_hash,
-               b.block_time AS timestamp,
-               vrc.block_number,
-               vrc.amount::text AS reward_amount
-        FROM ve33_rewards_claimed AS vrc
-                 JOIN blocks AS b ON b.block_number = vrc.block_number
-                                     AND b.chain_id = vrc.chain_id
-                 JOIN nonfungible_token_transfers AS nft ON nft.token_id = ${tokenId.toString()}
-                                       AND nft.from_address = 0
-                                       AND nft.chain_id = vrc.chain_id
-                 LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
-                                     AND nlm.chain_id = nft.chain_id
-        WHERE vrc.salt = nft_token_salt(nlm.token_id_transform, nft.token_id)
-          AND vrc.owner = COALESCE(nlm.locker, nft.emitter)
-          AND vrc.chain_id = ${chainId}
+        WHERE nft.chain_id = ${chainId}
+          AND nft.token_id = ${tokenId.toString()}
+          AND nft.from_address = 0
           AND (
             nft.emitter = ${lockerAddress.toString()}
             OR nlm.locker = ${lockerAddress.toString()}
@@ -1048,56 +980,121 @@ FROM token_mint AS mint
       ),
       all_events AS (
         SELECT 0 AS type,
-               transaction_hash,
-               timestamp,
-               block_number,
-               from_address,
-               to_address,
-               NULL AS liquidity_delta,
-               NULL AS delta0,
-               NULL AS delta1,
-               NULL AS reward_amount
-        FROM transfers
+               nft.event_id,
+               nft.transaction_hash,
+               nft.block_number,
+               nft.from_address,
+               nft.to_address,
+               NULL::BIGINT AS pool_key_id,
+               NULL::INT AS lower_bound,
+               NULL::INT AS upper_bound,
+               NULL::NUMERIC AS liquidity_delta,
+               NULL::NUMERIC AS delta0,
+               NULL::NUMERIC AS delta1,
+               NULL::NUMERIC AS sqrt_ratio,
+               NULL::TEXT AS reward_amount
+        FROM nonfungible_token_transfers AS nft
+                 LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
+                                     AND nlm.chain_id = nft.chain_id
+        WHERE nft.chain_id = ${chainId}
+          AND nft.token_id = ${tokenId.toString()}
+          AND nft.from_address != 0
+          AND nft.to_address != 0
+          AND (
+            nft.emitter = ${lockerAddress.toString()}
+            OR nlm.locker = ${lockerAddress.toString()}
+          )
         UNION ALL
-        SELECT 1 AS type,
-               transaction_hash,
-               timestamp,
-               block_number,
-               NULL AS from_address,
-               NULL AS to_address,
-               liquidity_delta,
-               delta0,
-               delta1,
-               NULL AS reward_amount
-        FROM updates
+        SELECT 1,
+               pu.event_id,
+               pu.transaction_hash,
+               pu.block_number,
+               NULL,
+               NULL,
+               pu.pool_key_id,
+               pu.lower_bound,
+               pu.upper_bound,
+               pu.liquidity_delta,
+               pu.delta0,
+               pu.delta1,
+               -- The pool price the update was made at. Updates do not move
+               -- it, so it is the price after the latest earlier swap, else
+               -- the initial one.
+               COALESCE(
+                 (SELECT s.sqrt_ratio_after
+                  FROM swaps AS s
+                  WHERE s.pool_key_id = pu.pool_key_id
+                    AND s.event_id < pu.event_id
+                  ORDER BY s.event_id DESC
+                  LIMIT 1),
+                 (SELECT pi.sqrt_ratio
+                  FROM pool_initializations AS pi
+                  WHERE pi.pool_key_id = pu.pool_key_id
+                  LIMIT 1)
+               ),
+               NULL
+        FROM position AS p
+                 JOIN position_updates AS pu ON pu.chain_id = ${chainId}
+                                     AND pu.locker = p.locker
+                                     AND pu.salt = p.salt
         UNION ALL
-        SELECT 2 AS type,
-               transaction_hash,
-               timestamp,
-               block_number,
-               NULL AS from_address,
-               NULL AS to_address,
-               NULL AS liquidity_delta,
-               delta0,
-               delta1,
-               NULL AS reward_amount
-        FROM fee_collections
+        SELECT 2,
+               pfc.event_id,
+               pfc.transaction_hash,
+               pfc.block_number,
+               NULL,
+               NULL,
+               pfc.pool_key_id,
+               pfc.lower_bound,
+               pfc.upper_bound,
+               NULL,
+               pfc.delta0,
+               pfc.delta1,
+               NULL,
+               NULL
+        FROM position AS p
+                 JOIN position_fees_collected AS pfc ON pfc.chain_id = ${chainId}
+                                     AND pfc.locker = p.locker
+                                     AND pfc.salt = p.salt
         UNION ALL
-        SELECT 3 AS type,
-               transaction_hash,
-               timestamp,
-               block_number,
-               NULL AS from_address,
-               NULL AS to_address,
-               NULL AS liquidity_delta,
-               NULL AS delta0,
-               NULL AS delta1,
-               reward_amount
-        FROM reward_claims
+        SELECT 3,
+               vrc.event_id,
+               vrc.transaction_hash,
+               vrc.block_number,
+               NULL,
+               NULL,
+               NULL,
+               NULL,
+               NULL,
+               NULL,
+               NULL,
+               NULL,
+               NULL,
+               vrc.amount::TEXT
+        FROM position AS p
+                 JOIN ve33_rewards_claimed AS vrc ON vrc.chain_id = ${chainId}
+                                     AND vrc.owner = p.locker
+                                     AND vrc.salt = p.salt
       )
-      SELECT *
-      FROM all_events
-      ORDER BY timestamp DESC
+      SELECT e.type,
+             e.transaction_hash,
+             b.block_time AS timestamp,
+             e.block_number,
+             e.from_address,
+             e.to_address,
+             pk.pool_id,
+             e.lower_bound,
+             e.upper_bound,
+             e.liquidity_delta,
+             e.delta0,
+             e.delta1,
+             e.sqrt_ratio,
+             e.reward_amount
+      FROM all_events AS e
+               JOIN blocks AS b ON b.chain_id = ${chainId}
+                                   AND b.block_number = e.block_number
+               LEFT JOIN pool_keys AS pk ON pk.pool_key_id = e.pool_key_id
+      ORDER BY e.event_id DESC, e.type DESC
     `;
     return rows;
   }
