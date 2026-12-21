@@ -962,23 +962,27 @@ FROM token_mint AS mint
             })
       )[]
     >`
+      -- The planner is never given the chain as a constant. It gets it as a
+      -- column: of this list, then of the position, then of each event. For
+      -- a chain its statistics do not know it takes a constant to match no
+      -- rows, so probing an index for one row and reading everything the
+      -- chain has cost it the same, and the size of the indexes decides
+      -- which of the two runs. As a column the chain is an ordinary key and
+      -- the probe is far cheaper.
+      WITH chain AS MATERIALIZED (
+        SELECT ${chainId}::BIGINT AS chain_id
+      ),
       -- The NFT names one core position: a locker and a salt. Matching on the
       -- salt alone would also return the positions of other lockers.
-      --
-      -- It is kept as a list of its own and carries its chain, and the event
-      -- tables are matched on that column instead of the chain passed in.
-      -- Given the constant, the planner takes a chain its statistics do not
-      -- know to have no rows, and may read all of that chain's events rather
-      -- than probe the (chain_id, locker, salt) index.
-      WITH position AS MATERIALIZED (
+      position AS MATERIALIZED (
         SELECT DISTINCT nft.chain_id,
                COALESCE(nlm.locker, nft.emitter) AS locker,
                nft_token_salt(nlm.token_id_transform, nft.token_id) AS salt
-        FROM nonfungible_token_transfers AS nft
+        FROM chain
+                 JOIN nonfungible_token_transfers AS nft ON nft.chain_id = chain.chain_id
                  LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
                                      AND nlm.chain_id = nft.chain_id
-        WHERE nft.chain_id = ${chainId}
-          AND nft.token_id = ${tokenId.toString()}
+        WHERE nft.token_id = ${tokenId.toString()}
           AND nft.from_address = 0
           AND (
             nft.emitter = ${lockerAddress.toString()}
@@ -987,6 +991,7 @@ FROM token_mint AS mint
       ),
       all_events AS (
         SELECT 0 AS type,
+               nft.chain_id,
                nft.event_id,
                nft.transaction_hash,
                nft.block_number,
@@ -999,11 +1004,11 @@ FROM token_mint AS mint
                NULL::NUMERIC AS delta0,
                NULL::NUMERIC AS delta1,
                NULL::TEXT AS reward_amount
-        FROM nonfungible_token_transfers AS nft
+        FROM chain
+                 JOIN nonfungible_token_transfers AS nft ON nft.chain_id = chain.chain_id
                  LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
                                      AND nlm.chain_id = nft.chain_id
-        WHERE nft.chain_id = ${chainId}
-          AND nft.token_id = ${tokenId.toString()}
+        WHERE nft.token_id = ${tokenId.toString()}
           AND nft.from_address != 0
           AND nft.to_address != 0
           AND (
@@ -1012,6 +1017,7 @@ FROM token_mint AS mint
           )
         UNION ALL
         SELECT 1,
+               pu.chain_id,
                pu.event_id,
                pu.transaction_hash,
                pu.block_number,
@@ -1030,6 +1036,7 @@ FROM token_mint AS mint
                                      AND pu.salt = p.salt
         UNION ALL
         SELECT 2,
+               pfc.chain_id,
                pfc.event_id,
                pfc.transaction_hash,
                pfc.block_number,
@@ -1048,6 +1055,7 @@ FROM token_mint AS mint
                                      AND pfc.salt = p.salt
         UNION ALL
         SELECT 3,
+               vrc.chain_id,
                vrc.event_id,
                vrc.transaction_hash,
                vrc.block_number,
@@ -1075,7 +1083,7 @@ FROM token_mint AS mint
              e.transaction_hash,
              (SELECT b.block_time
               FROM blocks AS b
-              WHERE b.chain_id = ${chainId}
+              WHERE b.chain_id = e.chain_id
                 AND b.block_number = e.block_number) AS timestamp,
              e.block_number,
              e.from_address,
