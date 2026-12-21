@@ -964,8 +964,15 @@ FROM token_mint AS mint
     >`
       -- The NFT names one core position: a locker and a salt. Matching on the
       -- salt alone would also return the positions of other lockers.
-      WITH position AS (
-        SELECT DISTINCT COALESCE(nlm.locker, nft.emitter) AS locker,
+      --
+      -- It is kept as a list of its own and carries its chain, and the event
+      -- tables are matched on that column instead of the chain passed in.
+      -- Given the constant, the planner takes a chain its statistics do not
+      -- know to have no rows, and may read all of that chain's events rather
+      -- than probe the (chain_id, locker, salt) index.
+      WITH position AS MATERIALIZED (
+        SELECT DISTINCT nft.chain_id,
+               COALESCE(nlm.locker, nft.emitter) AS locker,
                nft_token_salt(nlm.token_id_transform, nft.token_id) AS salt
         FROM nonfungible_token_transfers AS nft
                  LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
@@ -991,7 +998,6 @@ FROM token_mint AS mint
                NULL::NUMERIC AS liquidity_delta,
                NULL::NUMERIC AS delta0,
                NULL::NUMERIC AS delta1,
-               NULL::NUMERIC AS sqrt_ratio,
                NULL::TEXT AS reward_amount
         FROM nonfungible_token_transfers AS nft
                  LEFT JOIN nft_locker_mappings AS nlm ON nlm.nft_address = nft.emitter
@@ -1017,24 +1023,9 @@ FROM token_mint AS mint
                pu.liquidity_delta,
                pu.delta0,
                pu.delta1,
-               -- The pool price the update was made at. Updates do not move
-               -- it, so it is the price after the latest earlier swap, else
-               -- the initial one.
-               COALESCE(
-                 (SELECT s.sqrt_ratio_after
-                  FROM swaps AS s
-                  WHERE s.pool_key_id = pu.pool_key_id
-                    AND s.event_id < pu.event_id
-                  ORDER BY s.event_id DESC
-                  LIMIT 1),
-                 (SELECT pi.sqrt_ratio
-                  FROM pool_initializations AS pi
-                  WHERE pi.pool_key_id = pu.pool_key_id
-                  LIMIT 1)
-               ),
                NULL
         FROM position AS p
-                 JOIN position_updates AS pu ON pu.chain_id = ${chainId}
+                 JOIN position_updates AS pu ON pu.chain_id = p.chain_id
                                      AND pu.locker = p.locker
                                      AND pu.salt = p.salt
         UNION ALL
@@ -1050,10 +1041,9 @@ FROM token_mint AS mint
                NULL,
                pfc.delta0,
                pfc.delta1,
-               NULL,
                NULL
         FROM position AS p
-                 JOIN position_fees_collected AS pfc ON pfc.chain_id = ${chainId}
+                 JOIN position_fees_collected AS pfc ON pfc.chain_id = p.chain_id
                                      AND pfc.locker = p.locker
                                      AND pfc.salt = p.salt
         UNION ALL
@@ -1069,31 +1059,52 @@ FROM token_mint AS mint
                NULL,
                NULL,
                NULL,
-               NULL,
                vrc.amount::TEXT
         FROM position AS p
-                 JOIN ve33_rewards_claimed AS vrc ON vrc.chain_id = ${chainId}
+                 JOIN ve33_rewards_claimed AS vrc ON vrc.chain_id = p.chain_id
                                      AND vrc.owner = p.locker
                                      AND vrc.salt = p.salt
       )
+      -- What is looked up for an event (the time of its block, the id of its
+      -- pool, the price of that pool) is a subquery on the event and never a
+      -- join: the events are read once and each lookup runs once per event,
+      -- whatever the planner estimates. Joined to blocks, a chain the
+      -- statistics did not know was planned as a single block, and the
+      -- events were gathered again for every block the chain has.
       SELECT e.type,
              e.transaction_hash,
-             b.block_time AS timestamp,
+             (SELECT b.block_time
+              FROM blocks AS b
+              WHERE b.chain_id = ${chainId}
+                AND b.block_number = e.block_number) AS timestamp,
              e.block_number,
              e.from_address,
              e.to_address,
-             pk.pool_id,
+             (SELECT pk.pool_id
+              FROM pool_keys AS pk
+              WHERE pk.pool_key_id = e.pool_key_id) AS pool_id,
              e.lower_bound,
              e.upper_bound,
              e.liquidity_delta,
              e.delta0,
              e.delta1,
-             e.sqrt_ratio,
+             -- The pool price an update was made at. Updates do not move it,
+             -- so it is the price after the latest earlier swap, else the
+             -- initial one.
+             CASE WHEN e.type = 1 THEN COALESCE(
+               (SELECT s.sqrt_ratio_after
+                FROM swaps AS s
+                WHERE s.pool_key_id = e.pool_key_id
+                  AND s.event_id < e.event_id
+                ORDER BY s.event_id DESC
+                LIMIT 1),
+               (SELECT pi.sqrt_ratio
+                FROM pool_initializations AS pi
+                WHERE pi.pool_key_id = e.pool_key_id
+                LIMIT 1)
+             ) END AS sqrt_ratio,
              e.reward_amount
       FROM all_events AS e
-               JOIN blocks AS b ON b.chain_id = ${chainId}
-                                   AND b.block_number = e.block_number
-               LEFT JOIN pool_keys AS pk ON pk.pool_key_id = e.pool_key_id
       ORDER BY e.event_id DESC, e.type DESC
     `;
     return rows;
