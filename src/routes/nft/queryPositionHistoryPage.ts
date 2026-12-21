@@ -73,7 +73,7 @@ export function queryPositionHistoryPage<Row>(
       FROM anchored
       WHERE ${firstPage} OR last_nonempty_block IS NOT DISTINCT FROM ${lastNonemptyBlock}::bigint
     ), mints AS (
-      SELECT nft.emitter, nlm.locker,
+      SELECT nft.chain_id, nft.emitter, nlm.locker,
              nft_token_salt(nlm.token_id_transform, nft.token_id) AS salt
       FROM nonfungible_token_transfers nft
       CROSS JOIN bounds
@@ -82,12 +82,18 @@ export function queryPositionHistoryPage<Row>(
       WHERE nft.chain_id = ${chainId} AND nft.token_id = ${id}::numeric
         AND nft.from_address = 0 AND nft.block_number <= bounds.height
         AND (nft.emitter = ${locker}::numeric OR nlm.locker = ${locker}::numeric)
-    ), positions AS (
+    ), positions AS MATERIALIZED (
       -- The core position the NFT names: a locker and a salt. The salt alone
       -- would also match the positions of other lockers.
-      SELECT DISTINCT COALESCE(locker, emitter) AS locker, salt FROM mints
+      --
+      -- It is kept as a list of its own and carries its chain, and the event
+      -- tables are matched on that column instead of the chain passed in.
+      -- Given the constant, the planner takes a chain its statistics do not
+      -- know to have no rows, and may read all of that chain's events rather
+      -- than probe the (chain_id, locker, salt) index.
+      SELECT DISTINCT chain_id, COALESCE(locker, emitter) AS locker, salt FROM mints
     ), page AS (
-      SELECT events.*, b.block_time AS timestamp
+      SELECT events.*
       FROM (
         SELECT 0 AS type, nft.event_id, nft.block_number, nft.transaction_hash,
                nft.from_address, nft.to_address, NULL::numeric AS liquidity_delta,
@@ -107,32 +113,37 @@ export function queryPositionHistoryPage<Row>(
                NULL, NULL, pu.liquidity_delta, pu.delta0, pu.delta1, NULL,
                pu.pool_key_id, pu.lower_bound, pu.upper_bound
         FROM position_updates pu CROSS JOIN bounds
-        WHERE pu.chain_id = ${chainId} AND pu.event_id <= bounds.upper_event_id
+        WHERE pu.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (pu.event_id, 1) < (bounds.last_id, bounds.last_type))
-          AND (pu.locker, pu.salt) IN (SELECT locker, salt FROM positions)
+          AND (pu.chain_id, pu.locker, pu.salt) IN (SELECT chain_id, locker, salt FROM positions)
         UNION ALL
         SELECT 2, pfc.event_id, pfc.block_number, pfc.transaction_hash,
                NULL, NULL, NULL, pfc.delta0, pfc.delta1, NULL,
                pfc.pool_key_id, pfc.lower_bound, pfc.upper_bound
         FROM position_fees_collected pfc CROSS JOIN bounds
-        WHERE pfc.chain_id = ${chainId} AND pfc.event_id <= bounds.upper_event_id
+        WHERE pfc.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (pfc.event_id, 2) < (bounds.last_id, bounds.last_type))
-          AND (pfc.locker, pfc.salt) IN (SELECT locker, salt FROM positions)
+          AND (pfc.chain_id, pfc.locker, pfc.salt) IN (SELECT chain_id, locker, salt FROM positions)
         UNION ALL
         SELECT 3, vrc.event_id, vrc.block_number, vrc.transaction_hash,
                NULL, NULL, NULL, NULL, NULL, vrc.amount::text,
                NULL, NULL, NULL
         FROM ve33_rewards_claimed vrc CROSS JOIN bounds
-        WHERE vrc.chain_id = ${chainId} AND vrc.event_id <= bounds.upper_event_id
+        WHERE vrc.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (vrc.event_id, 3) < (bounds.last_id, bounds.last_type))
-          AND (vrc.owner, vrc.salt) IN (SELECT locker, salt FROM positions)
+          AND (vrc.chain_id, vrc.owner, vrc.salt) IN (SELECT chain_id, locker, salt FROM positions)
       ) events
-      JOIN blocks b ON b.chain_id = ${chainId} AND b.block_number = events.block_number
       ORDER BY events.event_id DESC, events.type DESC
       LIMIT ${limit + 1}
     )
     SELECT bounds.height::text AS block_number_snapshot, bounds.hash::text AS block_hash,
            bounds.fork::text AS fork_counter, bounds.last_nonempty_block::text, page.*,
+           -- Looked up for the rows of this page, as a subquery and not a join.
+           -- Joined to the events, a chain the statistics of blocks did not
+           -- know was planned as a single block, and the events were gathered
+           -- again for every block the chain has.
+           (SELECT b.block_time FROM blocks b
+            WHERE b.chain_id = ${chainId} AND b.block_number = page.block_number) AS timestamp,
            pk.pool_id,
            -- The pool price an update was made at: the price after the latest
            -- earlier swap, else the initial one. Looked up for this page only.

@@ -46,8 +46,11 @@ describe.skipIf(!url)("position history against PostgreSQL", () => {
       CREATE TABLE blocks(chain_id bigint, block_number bigint, block_hash numeric, block_time timestamptz, num_events integer, PRIMARY KEY(chain_id,block_number));
       CREATE TABLE nonfungible_token_transfers(chain_id bigint, block_number bigint, event_id bigint, transaction_hash numeric, from_address numeric, to_address numeric, token_id numeric, emitter numeric, PRIMARY KEY(chain_id,event_id));
       CREATE TABLE nft_locker_mappings(chain_id bigint, nft_address numeric, locker numeric, token_id_transform jsonb);
-      CREATE TABLE position_updates(chain_id bigint, block_number bigint, event_id bigint, transaction_hash numeric, salt numeric, liquidity_delta numeric, delta0 numeric, delta1 numeric, PRIMARY KEY(chain_id,event_id));
-      CREATE TABLE position_fees_collected(chain_id bigint, block_number bigint, event_id bigint, transaction_hash numeric, salt numeric, delta0 numeric, delta1 numeric, PRIMARY KEY(chain_id,event_id));
+      CREATE TABLE position_updates(chain_id bigint, block_number bigint, event_id bigint, transaction_hash numeric, salt numeric, liquidity_delta numeric, delta0 numeric, delta1 numeric, locker numeric DEFAULT 10, pool_key_id bigint DEFAULT 7, lower_bound integer DEFAULT -100, upper_bound integer DEFAULT 100, PRIMARY KEY(chain_id,event_id));
+      CREATE TABLE position_fees_collected(chain_id bigint, block_number bigint, event_id bigint, transaction_hash numeric, salt numeric, delta0 numeric, delta1 numeric, locker numeric DEFAULT 10, pool_key_id bigint DEFAULT 7, lower_bound integer DEFAULT -100, upper_bound integer DEFAULT 100, PRIMARY KEY(chain_id,event_id));
+      CREATE TABLE pool_keys(pool_key_id bigint PRIMARY KEY, pool_id numeric);
+      CREATE TABLE pool_initializations(chain_id bigint, event_id bigint, pool_key_id bigint, sqrt_ratio numeric, PRIMARY KEY(chain_id,event_id));
+      CREATE TABLE swaps(chain_id bigint, event_id bigint, pool_key_id bigint, sqrt_ratio_after numeric, PRIMARY KEY(chain_id,event_id));
       CREATE TABLE ve33_rewards_claimed(chain_id bigint, block_number bigint, event_id bigint, transaction_hash numeric, salt numeric, owner numeric, amount numeric, PRIMARY KEY(chain_id,event_id));
       CREATE FUNCTION nft_token_salt(transform jsonb, token_id numeric) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$
         SELECT CASE WHEN transform ? 'bit_mod' THEN MOD(token_id, POW(2::numeric, (transform ->> 'bit_mod')::int)) ELSE token_id END
@@ -55,10 +58,20 @@ describe.skipIf(!url)("position history against PostgreSQL", () => {
       INSERT INTO indexer_cursor VALUES (1,10,101,0);
       INSERT INTO blocks VALUES (1,8,81,'2026-11-17T00:00Z',1), (1,9,91,'2026-11-17T00:00Z',1);
       INSERT INTO nft_locker_mappings VALUES (1,11,10,'{"bit_mod":5}');
+      INSERT INTO pool_keys VALUES (7,255);
     `);
+    // The pool starts at one price and a swap moves it between the updates of
+    // block 9: those up to the swap were made at the first price, the later
+    // ones at the second.
+    await sql`INSERT INTO pool_initializations VALUES (1,${eventId(8)},7,1000)`;
+    await sql`INSERT INTO swaps VALUES (1,${eventId(9, 100)},7,2000)`;
     await sql`INSERT INTO nonfungible_token_transfers VALUES (1,8,${eventId(8)},1,0,99,42,11), (1,9,${eventId(9)},2,99,98,42,11)`;
     await sql`INSERT INTO position_updates SELECT 1,9,${eventId(9)}::bigint + i, 100 + i, 10, 99999999999999999, -i, i FROM generate_series(0,196) i`;
-    await sql`INSERT INTO position_fees_collected VALUES (1,9,${eventId(9)},3,42,50,100)`;
+    await sql`INSERT INTO position_fees_collected VALUES (1,9,${eventId(9)},3,10,50,100)`;
+    // Not this position's: the same salt under another locker, and the NFT's
+    // own id used as a salt.
+    await sql`INSERT INTO position_updates VALUES (1,9,${eventId(9, 500)},5000,10,1,2,3,77)`;
+    await sql`INSERT INTO position_fees_collected VALUES (1,9,${eventId(9, 501)},5001,42,50,100)`;
     await sql`INSERT INTO ve33_rewards_claimed VALUES (1,9,${eventId(9)},4,10,10,99999999999999999), (1,9,${eventId(9, 1)},5,10,99,17)`;
   });
   afterAll(async () => {
@@ -86,6 +99,20 @@ describe.skipIf(!url)("position history against PostgreSQL", () => {
       Number(BigInt(b.transaction_hash) - BigInt(a.transaction_hash)),
     );
     expect(expected).toHaveLength(200);
+    expect(
+      legacy.events.every((event) => typeof event.timestamp === "string"),
+    ).toBe(true);
+    const update = (hash: string) =>
+      legacy.events.find(
+        (event) => event.type === "update" && event.transaction_hash === hash,
+      );
+    // The update made at the swap's own position in the block, and the next.
+    expect(update("0xc8")).toMatchObject({
+      pool_id: "0xff",
+      bounds: { lower: -100, upper: 100 },
+      sqrt_ratio: "1000",
+    });
+    expect(update("0xc9")).toMatchObject({ sqrt_ratio: "2000" });
     const defaultPage = await fetchPage(new URLSearchParams());
     expect(defaultPage.events).toHaveLength(25);
 
