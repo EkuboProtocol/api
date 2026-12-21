@@ -8141,6 +8141,27 @@
                                   }
                                 ]
                               },
+                              "pool_id": {
+                                "type": "string",
+                                "pattern": "^0x[a-fA-F0-9]+$",
+                                "description": "ID of the pool the event belongs to"
+                              },
+                              "bounds": {
+                                "type": "object",
+                                "properties": {
+                                  "lower": {
+                                    "type": "number"
+                                  },
+                                  "upper": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "lower",
+                                  "upper"
+                                ],
+                                "description": "Tick range of the position the event belongs to"
+                              },
                               "liquidity_delta": {
                                 "type": "string"
                               },
@@ -8149,6 +8170,14 @@
                               },
                               "delta1": {
                                 "type": "string"
+                              },
+                              "sqrt_ratio": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^\\d+$",
+                                "description": "Pool sqrt ratio at the update: the one left by the latest earlier swap, else the pool's initial one"
                               }
                             },
                             "required": [
@@ -8156,9 +8185,12 @@
                               "block_number",
                               "transaction_hash",
                               "timestamp",
+                              "pool_id",
+                              "bounds",
                               "liquidity_delta",
                               "delta0",
-                              "delta1"
+                              "delta1",
+                              "sqrt_ratio"
                             ]
                           },
                           {
@@ -8189,6 +8221,27 @@
                                   }
                                 ]
                               },
+                              "pool_id": {
+                                "type": "string",
+                                "pattern": "^0x[a-fA-F0-9]+$",
+                                "description": "ID of the pool the event belongs to"
+                              },
+                              "bounds": {
+                                "type": "object",
+                                "properties": {
+                                  "lower": {
+                                    "type": "number"
+                                  },
+                                  "upper": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "lower",
+                                  "upper"
+                                ],
+                                "description": "Tick range of the position the event belongs to"
+                              },
                               "delta0": {
                                 "type": "string"
                               },
@@ -8201,6 +8254,8 @@
                               "block_number",
                               "transaction_hash",
                               "timestamp",
+                              "pool_id",
+                              "bounds",
                               "delta0",
                               "delta1"
                             ]
@@ -8516,6 +8571,27 @@
                                   }
                                 ]
                               },
+                              "pool_id": {
+                                "type": "string",
+                                "pattern": "^0x[a-fA-F0-9]+$",
+                                "description": "ID of the pool the event belongs to"
+                              },
+                              "bounds": {
+                                "type": "object",
+                                "properties": {
+                                  "lower": {
+                                    "type": "number"
+                                  },
+                                  "upper": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "lower",
+                                  "upper"
+                                ],
+                                "description": "Tick range of the position the event belongs to"
+                              },
                               "liquidity_delta": {
                                 "type": "string"
                               },
@@ -8524,6 +8600,14 @@
                               },
                               "delta1": {
                                 "type": "string"
+                              },
+                              "sqrt_ratio": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^\\d+$",
+                                "description": "Pool sqrt ratio at the update: the one left by the latest earlier swap, else the pool's initial one"
                               }
                             },
                             "required": [
@@ -8531,9 +8615,12 @@
                               "block_number",
                               "transaction_hash",
                               "timestamp",
+                              "pool_id",
+                              "bounds",
                               "liquidity_delta",
                               "delta0",
-                              "delta1"
+                              "delta1",
+                              "sqrt_ratio"
                             ]
                           },
                           {
@@ -8564,6 +8651,27 @@
                                   }
                                 ]
                               },
+                              "pool_id": {
+                                "type": "string",
+                                "pattern": "^0x[a-fA-F0-9]+$",
+                                "description": "ID of the pool the event belongs to"
+                              },
+                              "bounds": {
+                                "type": "object",
+                                "properties": {
+                                  "lower": {
+                                    "type": "number"
+                                  },
+                                  "upper": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "lower",
+                                  "upper"
+                                ],
+                                "description": "Tick range of the position the event belongs to"
+                              },
                               "delta0": {
                                 "type": "string"
                               },
@@ -8576,6 +8684,8 @@
                               "block_number",
                               "transaction_hash",
                               "timestamp",
+                              "pool_id",
+                              "bounds",
                               "delta0",
                               "delta1"
                             ]
