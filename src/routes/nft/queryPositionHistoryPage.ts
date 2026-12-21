@@ -37,7 +37,8 @@ export function queryPositionHistoryPage<Row>(
     (SnapshotColumns & ((Row & { event_id: bigint }) | { event_id: null }))[]
   >`
     WITH fence AS (
-      SELECT COALESCE(${height}::bigint, ic.head_block_number) AS height,
+      SELECT ic.chain_id,
+             COALESCE(${height}::bigint, ic.head_block_number) AS height,
              COALESCE(${hash}::numeric, ic.head_block_hash) AS hash,
              COALESCE(${fork}::bigint, ic.fork_counter) AS fork
       FROM indexer_cursor ic
@@ -61,12 +62,17 @@ export function queryPositionHistoryPage<Row>(
       -- deleting an eventful block (which is what bumps fork_counter).
       SELECT fence.*, (
         SELECT b.block_number FROM blocks b
-        WHERE b.chain_id = ${chainId} AND b.block_number <= fence.height AND b.num_events > 0
+        WHERE b.chain_id = fence.chain_id AND b.block_number <= fence.height AND b.num_events > 0
         ORDER BY b.block_number DESC LIMIT 1
       ) AS last_nonempty_block
       FROM fence
-    ), bounds AS (
-      SELECT height, hash, fork, last_nonempty_block,
+    ), bounds AS MATERIALIZED (
+      -- Everything below takes the chain from this list, as a column. The
+      -- planner is never given it as a constant: for a chain its statistics
+      -- do not know it takes a constant to match no rows, so probing an index
+      -- for one row and reading everything the chain has cost it the same,
+      -- and the size of the indexes decides which of the two runs.
+      SELECT chain_id, height, hash, fork, last_nonempty_block,
              LEAST(9223372036854775807, (height::numeric + 1) * 4294967296 - 9223372036854775808)::bigint AS upper_event_id,
              ${lastId}::bigint AS last_id,
              ${lastType}::int AS last_type
@@ -79,18 +85,12 @@ export function queryPositionHistoryPage<Row>(
       CROSS JOIN bounds
       LEFT JOIN nft_locker_mappings nlm
         ON nlm.chain_id = nft.chain_id AND nlm.nft_address = nft.emitter
-      WHERE nft.chain_id = ${chainId} AND nft.token_id = ${id}::numeric
+      WHERE nft.chain_id = bounds.chain_id AND nft.token_id = ${id}::numeric
         AND nft.from_address = 0 AND nft.block_number <= bounds.height
         AND (nft.emitter = ${locker}::numeric OR nlm.locker = ${locker}::numeric)
     ), positions AS MATERIALIZED (
       -- The core position the NFT names: a locker and a salt. The salt alone
       -- would also match the positions of other lockers.
-      --
-      -- It is kept as a list of its own and carries its chain, and the event
-      -- tables are matched on that column instead of the chain passed in.
-      -- Given the constant, the planner takes a chain its statistics do not
-      -- know to have no rows, and may read all of that chain's events rather
-      -- than probe the (chain_id, locker, salt) index.
       SELECT DISTINCT chain_id, COALESCE(locker, emitter) AS locker, salt FROM mints
     ), page AS (
       SELECT events.*
@@ -100,7 +100,7 @@ export function queryPositionHistoryPage<Row>(
                NULL::numeric AS delta0, NULL::numeric AS delta1, NULL::text AS reward_amount,
                NULL::bigint AS pool_key_id, NULL::int AS lower_bound, NULL::int AS upper_bound
         FROM nonfungible_token_transfers nft CROSS JOIN bounds
-        WHERE nft.chain_id = ${chainId} AND nft.token_id = ${id}::numeric
+        WHERE nft.chain_id = bounds.chain_id AND nft.token_id = ${id}::numeric
           AND nft.from_address <> 0 AND nft.to_address <> 0
           AND nft.event_id <= bounds.upper_event_id
           AND (bounds.last_id IS NULL OR (nft.event_id, 0) < (bounds.last_id, bounds.last_type))
@@ -143,7 +143,7 @@ export function queryPositionHistoryPage<Row>(
            -- know was planned as a single block, and the events were gathered
            -- again for every block the chain has.
            (SELECT b.block_time FROM blocks b
-            WHERE b.chain_id = ${chainId} AND b.block_number = page.block_number) AS timestamp,
+            WHERE b.chain_id = bounds.chain_id AND b.block_number = page.block_number) AS timestamp,
            pk.pool_id,
            -- The pool price an update was made at: the price after the latest
            -- earlier swap, else the initial one. Looked up for this page only.
