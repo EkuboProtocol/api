@@ -21,7 +21,7 @@ const SignedDecimalStringType = z
   .describe("A signed decimal number")
   .regex(/^-?\d+e?\d*$/);
 
-const SaleRateDelta = z.object({
+export const SaleRateDelta = z.object({
   time: z.number().int().min(0),
   token0SaleRateDelta: SignedDecimalStringType,
   token1SaleRateDelta: SignedDecimalStringType,

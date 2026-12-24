@@ -33,6 +33,19 @@ const delta = (
   net_sale_rate_delta1: delta1,
 });
 
+const tokenDelta = (
+  token1: string,
+  time: string,
+  delta0: string,
+  delta1: string,
+): QueryResult<"getTokenSaleRateDeltas">[number] => ({
+  token0: USDC_DECIMAL,
+  token1: BigInt(token1).toString(),
+  time: new Date(time),
+  sale_rate_delta0: delta0,
+  sale_rate_delta1: delta1,
+});
+
 const startingDeltas = [
   delta("2024-10-19T00:00:00Z", "1500000000", "0"),
   delta("2024-10-20T00:00:00Z", "0", "250000000000"),
@@ -157,6 +170,16 @@ export const twammCases: ContractCase[] = [
     request: pairRequest,
     name: `${pairRequest} (ending orders)`,
     stub: () => stubPair(endingDeltas),
+  },
+  {
+    operation: "/twap/token/{chainId}/{token}",
+    request: `/twap/token/1/${USDC}`,
+    stub: () =>
+      stubQuery("getTokenSaleRateDeltas", [
+        tokenDelta(CORE, "2024-10-18T12:00:00Z", "1000000000", "0"),
+        tokenDelta(CORE, "2024-10-21T00:00:00Z", "-1000000000", "0"),
+        tokenDelta(WETH, "2024-10-18T12:00:00Z", "0", "400000000000"),
+      ]),
   },
   {
     operation: "/twap/orders/{address}",

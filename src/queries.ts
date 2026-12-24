@@ -2372,6 +2372,53 @@ ORDER BY po.token_id DESC
     `;
   }
 
+  /**
+   * Each pair of the token as its current sale rates followed by their later
+   * changes, ordered by pair and time.
+   */
+  public async getTokenSaleRateDeltas({
+    chainId,
+    token,
+  }: {
+    chainId: bigint;
+    token: bigint;
+  }) {
+    return this.sql<
+      {
+        token0: string;
+        token1: string;
+        time: Date;
+        sale_rate_delta0: string;
+        sale_rate_delta1: string;
+      }[]
+    >`
+      WITH pools AS MATERIALIZED (
+        SELECT pool_key_id, pk.token0, pk.token1, tps.token0_sale_rate,
+               tps.token1_sale_rate, tps.last_virtual_execution_time
+        FROM pool_keys pk
+               JOIN twamm_pool_states tps USING (pool_key_id)
+        WHERE pk.chain_id = ${chainId}
+          AND (pk.token0 = ${token.toString()} OR pk.token1 = ${token.toString()})
+      ),
+      deltas AS (
+        SELECT token0, token1, last_virtual_execution_time AS time,
+               token0_sale_rate AS delta0, token1_sale_rate AS delta1
+        FROM pools
+        UNION ALL
+        SELECT token0, token1, d.time, d.net_sale_rate_delta0, d.net_sale_rate_delta1
+        FROM pools p
+               JOIN twamm_sale_rate_deltas d
+                    ON d.pool_key_id = p.pool_key_id
+                      AND d.time > p.last_virtual_execution_time
+      )
+      SELECT token0, token1, time, SUM(delta0) AS sale_rate_delta0, SUM(delta1) AS sale_rate_delta1
+      FROM deltas
+      GROUP BY token0, token1, time
+      HAVING SUM(delta0) <> 0 OR SUM(delta1) <> 0
+      ORDER BY token0, token1, time
+    `;
+  }
+
   public async getPoolTwammState(poolKeyId: bigint) {
     const rows = await this.sql<
       {

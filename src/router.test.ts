@@ -25,14 +25,14 @@ describe("Hono app integration", () => {
       ),
     );
 
-    expect(Object.keys(schema.paths ?? {})).toHaveLength(84);
-    expect(operations).toHaveLength(84);
+    expect(Object.keys(schema.paths ?? {})).toHaveLength(85);
+    expect(operations).toHaveLength(85);
     expect(
       operations.reduce(
         (count, operation) => count + (operation.parameters?.length ?? 0),
         0,
       ),
-    ).toBe(260);
+    ).toBe(262);
 
     const getToken = operations.find(
       (operation) =>

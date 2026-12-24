@@ -54,6 +54,7 @@ import {
   GetTwammPoolStateByPoolId,
 } from "./routes/twamm/getTwammPoolState";
 import { BatchListTwapOrders, ListTwapOrders } from "./routes/twamm/orders";
+import { GetTokenSaleRates } from "./routes/twamm/tokenSaleRates";
 import { ListCampaigns } from "./routes/incentives/campaigns";
 import { ListRewardsForLocker } from "./routes/incentives/rewards";
 import { ListClaimsForAddress } from "./routes/incentives/claims";
@@ -143,6 +144,7 @@ const routes: readonly ApiRoute[] = [
   GetTwammPoolState,
   GetTwammPoolStateByPoolId,
   GetTwammPairState,
+  GetTokenSaleRates,
   BatchListTwapOrders,
   ListTwapOrders,
   ListLimitOrders,
