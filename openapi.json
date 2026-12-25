@@ -5438,7 +5438,7 @@
           "Swap"
         ],
         "summary": "List pool keys",
-        "description": "Enumerates initialized pool keys for one core deployment in ascending pool_id order with keyset pagination, optionally filtered by one token (either side), an exact pair, or an extension",
+        "description": "Enumerates initialized pool keys for one EVM or Starknet core deployment in ascending pool_id order with keyset pagination, optionally filtered by one token (either side), an exact pair, or an extension",
         "operationId": "get_ListPoolKeys",
         "parameters": [
           {

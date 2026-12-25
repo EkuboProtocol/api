@@ -13,9 +13,13 @@ import {
   DecimalStringType,
   NumericStringType,
 } from "../../shared/validation/address";
+import { getChainKind } from "../../shared/chainKind";
 import toHex from "../../shared/toHex";
 
-const MAX_ADDRESS = 1n << 160n;
+const ADDRESS_LIMITS = {
+  evm: { limit: 1n << 160n, message: "must fit in 20 bytes" },
+  starknet: { limit: 1n << 251n, message: "must be below 2^251" },
+} as const;
 const MAX_POOL_ID = 1n << 256n;
 
 const PoolKeyType = z.object({
@@ -104,27 +108,36 @@ function formatPoolState(row: PoolStateRow): z.infer<typeof PoolStateType> {
       };
 }
 
-function parseAddressParam(name: string, value: string): bigint {
+function parseAddressParam(
+  chainId: bigint,
+  name: string,
+  value: string,
+): bigint {
   const parsed = BigInt(value);
-  if (parsed >= MAX_ADDRESS) {
-    throw new StatusError(400, `${name} must fit in 20 bytes`);
+  const { limit, message } = ADDRESS_LIMITS[getChainKind(chainId)];
+  if (parsed >= limit) {
+    throw new StatusError(400, `${name} ${message}`);
   }
   return parsed;
 }
 
 function parseOptionalAddressParam(
+  chainId: bigint,
   name: string,
   value: string | undefined,
 ): bigint | undefined {
-  return value === undefined ? undefined : parseAddressParam(name, value);
+  return value === undefined
+    ? undefined
+    : parseAddressParam(chainId, name, value);
 }
 
 function parseTokenFilter(
+  chainId: bigint,
   tokenAParam: string | undefined,
   tokenBParam: string | undefined,
 ): { token0?: bigint; token1?: bigint; tokenEither?: bigint } {
-  const tokenA = parseOptionalAddressParam("tokenA", tokenAParam);
-  const tokenB = parseOptionalAddressParam("tokenB", tokenBParam);
+  const tokenA = parseOptionalAddressParam(chainId, "tokenA", tokenAParam);
+  const tokenB = parseOptionalAddressParam(chainId, "tokenB", tokenBParam);
   if (tokenB === undefined) {
     return { tokenEither: tokenA };
   }
@@ -154,7 +167,7 @@ export const ListPoolKeys = defineRoute(
     tags: ["Swap"],
     summary: "List pool keys",
     description:
-      "Enumerates initialized pool keys for one core deployment in ascending pool_id order with keyset pagination, optionally filtered by one token (either side), an exact pair, or an extension",
+      "Enumerates initialized pool keys for one EVM or Starknet core deployment in ascending pool_id order with keyset pagination, optionally filtered by one token (either side), an exact pair, or an extension",
     operationId: "get_ListPoolKeys",
     request: {
       params: z.object({
@@ -195,12 +208,17 @@ export const ListPoolKeys = defineRoute(
   async (c) => {
     const { chainId, coreAddress } = c.req.valid("param");
     const query = c.req.valid("query");
-    const core = parseAddressParam("coreAddress", coreAddress);
+    const core = parseAddressParam(chainId, "coreAddress", coreAddress);
     const { token0, token1, tokenEither } = parseTokenFilter(
+      chainId,
       query.tokenA,
       query.tokenB,
     );
-    const extension = parseOptionalAddressParam("extension", query.extension);
+    const extension = parseOptionalAddressParam(
+      chainId,
+      "extension",
+      query.extension,
+    );
     const afterPoolId = parseAfterPoolId(query.after);
     const { limit } = query;
 
@@ -263,7 +281,7 @@ export const GetPoolKeyById = defineRoute(
   }),
   async (c) => {
     const { chainId, coreAddress, poolId } = c.req.valid("param");
-    const core = parseAddressParam("coreAddress", coreAddress);
+    const core = parseAddressParam(chainId, "coreAddress", coreAddress);
     const queries = await createQueries(c.env);
 
     const rows = await queries.getPoolKeyByCoreAndId(
