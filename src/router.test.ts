@@ -317,6 +317,65 @@ describe("Hono app integration", () => {
     expect(badCursor.status).toBe(400);
   });
 
+  test("accepts Starknet addresses for pool key discovery", async () => {
+    const core = 0x5dd3d2f4429af886cd1a3b08289dbcea99a294197e9eb43b0e0325b4bn;
+    const extension =
+      0x2338c7029194894f231793e5d561110d794c4b8016e2554c3a6b50786014323n;
+    const tokenA =
+      0x2323bf6affe6b9b694a8a8be7fd8994683101347f18c6c619e43197d7a49ca4n;
+    const tokenB =
+      0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938dn;
+    const hex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`;
+    const env = { PG_CONNECTION_STRING: "postgres://test:test@127.0.0.1:1/t" };
+    const listPoolKeys = spyOn(
+      Queries.prototype,
+      "listPoolKeys",
+    ).mockResolvedValue(
+      [] as unknown as Awaited<ReturnType<Queries["listPoolKeys"]>>,
+    );
+    const getPoolKeyByCoreAndId = spyOn(
+      Queries.prototype,
+      "getPoolKeyByCoreAndId",
+    ).mockResolvedValue(
+      [] as unknown as Awaited<ReturnType<Queries["getPoolKeyByCoreAndId"]>>,
+    );
+    try {
+      // Mainnet, and the ID the Sepolia rows are stored under.
+      for (const chainId of [23448594291968334n, 23448594291968335n]) {
+        const path = `http://localhost/poolKeys/${chainId}/${hex(core)}`;
+        const query = `tokenA=${hex(tokenB)}&tokenB=${hex(tokenA)}&extension=${hex(extension)}`;
+
+        const list = await app.fetch(new Request(`${path}?${query}`), env);
+        expect(list.status).toBe(200);
+        expect(listPoolKeys).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            chainId,
+            coreAddress: core,
+            token0: tokenA,
+            token1: tokenB,
+            extension,
+          }),
+        );
+
+        const byId = await app.fetch(new Request(`${path}/0x1`), env);
+        expect(byId.status).toBe(404);
+        expect(getPoolKeyByCoreAndId).toHaveBeenLastCalledWith(
+          chainId,
+          core,
+          1n,
+        );
+      }
+    } finally {
+      listPoolKeys.mockRestore();
+      getPoolKeyByCoreAndId.mockRestore();
+    }
+
+    const outOfRange = await fetchPath(
+      `/poolKeys/23448594291968334/${hex(1n << 251n)}`,
+    );
+    expect(outOfRange.status).toBe(400);
+  });
+
   test("continues to serve ordinary and fallback routes", async () => {
     const countryResponse = await fetchPath("/country");
     expect(countryResponse.status).toBe(200);

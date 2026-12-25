@@ -7,10 +7,7 @@ import {
   STARKNET_MIN_SQRT_RATIO,
   toSqrtRatio,
 } from "@ekubo/sdk";
-
-const STARKNET_CHAIN_PREFIX = "534e5f";
-
-type ChainKind = "evm" | "starknet";
+import { getChainKind, type ChainKind } from "../../shared/chainKind";
 
 const MAX_BOUNDS_MIN_SQRT_RATIO = 22027144413679976675n;
 const MAX_BOUNDS_MAX_SQRT_RATIO =
@@ -68,12 +65,6 @@ export interface ProjectTwammPoolStateAtTimeParams {
   sortedTicks: Tick[];
   saleRateDeltas: TwammSaleRateDelta[];
   targetTime: number;
-}
-
-function getChainKind(chainId: bigint): ChainKind {
-  return chainId.toString(16).startsWith(STARKNET_CHAIN_PREFIX)
-    ? "starknet"
-    : "evm";
 }
 
 function isPriceIncreasing(amount: bigint, isToken1: boolean): boolean {
