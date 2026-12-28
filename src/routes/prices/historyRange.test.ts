@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { alignPairPriceRange } from "./historyRange";
+import { alignPairPriceRange, MAX_TIMESTAMP_SECONDS } from "./historyRange";
 
 const HISTORY = "https://api.test/price/1/0x1/0x2/history";
 
@@ -55,6 +55,11 @@ describe("alignPairPriceRange", () => {
   it("does not widen a range past the route's limits", () => {
     // Exactly 120 points; widening would make it 121 and fail validation.
     const url = `${HISTORY}?interval=3600&start=1796202638&end=${1796202638 + 120 * 3600}`;
+    expect(align(url)).toBe(url);
+  });
+
+  it("does not widen a range past the last second of year 9999", () => {
+    const url = `${HISTORY}?interval=3600&start=${MAX_TIMESTAMP_SECONDS - 3600}&end=${MAX_TIMESTAMP_SECONDS}`;
     expect(align(url)).toBe(url);
   });
 });

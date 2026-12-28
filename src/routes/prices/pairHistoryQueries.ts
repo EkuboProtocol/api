@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { MAX_TIMESTAMP_SECONDS } from "./historyRange";
 
 export type PairHistoryRequest = {
   chainId?: bigint | null;
@@ -42,8 +43,17 @@ export function usesHourlyPairHistory({
     chainId != null &&
     intervalSeconds > 0 &&
     intervalSeconds % 3600 === 0 &&
-    start < end
+    start < end &&
+    // The hourly query rounds `start` up to the next hour, which for a start
+    // in the last hour of year 9999 is a date PostgreSQL cannot parse.
+    firstFullHour(start).getTime() <= MAX_TIMESTAMP_SECONDS * 1_000
   );
+}
+
+const HOUR_MS = 3_600_000;
+
+function firstFullHour(start: Date): Date {
+  return new Date(Math.ceil(start.getTime() / HOUR_MS) * HOUR_MS);
 }
 
 function pairHours(
@@ -58,10 +68,9 @@ function pairHours(
     delta1Threshold = 0n,
   }: PairHistoryRequest,
 ) {
-  const hourMs = 3_600_000;
-  const firstFullHour = new Date(Math.ceil(start.getTime() / hourMs) * hourMs);
-  const endHour = new Date(Math.floor(end.getTime() / hourMs) * hourMs);
-  const rightEdge = firstFullHour > endHour ? firstFullHour : endHour;
+  const fullHoursStart = firstFullHour(start);
+  const endHour = new Date(Math.floor(end.getTime() / HOUR_MS) * HOUR_MS);
+  const rightEdge = fullHoursStart > endHour ? fullHoursStart : endHour;
   const edgeSwaps = (range: ReturnType<Database>) => sql`
     SELECT s.block_time, s.event_id, s.delta0, s.delta1
     FROM pool_keys pk
@@ -75,7 +84,7 @@ function pairHours(
   // a swap exactly on an hour boundary. Neither edge scans a full hour.
   return sql`
     WITH edge_swaps AS (
-      ${edgeSwaps(sql`s.block_time >= ${start} AND s.block_time < ${firstFullHour} AND s.block_time <= ${end}`)}
+      ${edgeSwaps(sql`s.block_time >= ${start} AND s.block_time < ${fullHoursStart} AND s.block_time <= ${end}`)}
       UNION ALL
       ${edgeSwaps(sql`s.block_time >= ${rightEdge} AND s.block_time <= ${end}`)}
     ), edge_prices AS (
@@ -90,7 +99,7 @@ function pairHours(
       FROM hourly_price_data
       WHERE chain_id = ${chainId!} AND token0 = ${token0.toString()}
         AND token1 = ${token1.toString()}
-        AND hour >= ${firstFullHour} AND hour < ${endHour}
+        AND hour >= ${fullHoursStart} AND hour < ${endHour}
       UNION ALL
       SELECT hour, SUM(ABS(delta0 * delta1)), SUM(delta1 * delta1),
              MIN(price), MAX(price),

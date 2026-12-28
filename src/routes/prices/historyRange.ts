@@ -1,6 +1,12 @@
 export const MAX_HISTORY_POINTS = 120;
 export const MAX_HISTORY_DURATION_SECONDS = 30 * 86_400;
 
+// The last second of 9999-12-31 UTC. JavaScript writes a later date with a
+// six-digit year ("+010000-01-01T00:00:00.000Z"), which PostgreSQL cannot parse,
+// so a later `start` or `end` made the query fail with a 500. Clients that send
+// milliseconds by mistake land there.
+export const MAX_TIMESTAMP_SECONDS = 253_402_300_799;
+
 // The pair price queries bucket swaps with date_bin from this origin
 // (2000-01-01T00:00:00Z), so a bucket boundary is this plus a multiple of the
 // interval.
@@ -27,6 +33,7 @@ function withinLimits(start: number, end: number, interval: number) {
   const duration = end - start;
   return (
     start >= 0 &&
+    end <= MAX_TIMESTAMP_SECONDS &&
     duration > 0 &&
     duration <= MAX_HISTORY_DURATION_SECONDS &&
     duration / interval <= MAX_HISTORY_POINTS
