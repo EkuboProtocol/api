@@ -33,6 +33,7 @@ function withinLimits(start: number, end: number, interval: number) {
   const duration = end - start;
   return (
     start >= 0 &&
+    end <= MAX_TIMESTAMP_SECONDS &&
     duration > 0 &&
     duration <= MAX_HISTORY_DURATION_SECONDS &&
     duration / interval <= MAX_HISTORY_POINTS
