@@ -4348,6 +4348,7 @@
                 "null"
               ],
               "minimum": 0,
+              "maximum": 253402300799,
               "description": "Unix timestamp (seconds) of the start of the range; defaults to 60 intervals before end"
             },
             "required": false,
@@ -4362,6 +4363,7 @@
                 "null"
               ],
               "minimum": 0,
+              "maximum": 253402300799,
               "description": "Unix timestamp (seconds) of the end of the range; defaults to now"
             },
             "required": false,
@@ -4566,6 +4568,7 @@
                 "null"
               ],
               "minimum": 0,
+              "maximum": 253402300799,
               "description": "Unix timestamp (seconds) of the first bucket; defaults to 60 intervals before end"
             },
             "required": false,
@@ -4580,6 +4583,7 @@
                 "null"
               ],
               "minimum": 0,
+              "maximum": 253402300799,
               "description": "Unix timestamp (seconds) of the last bucket; defaults to now"
             },
             "required": false,
@@ -4789,6 +4793,7 @@
                 "null"
               ],
               "minimum": 0,
+              "maximum": 253402300799,
               "description": "Unix timestamp (seconds); defaults to 60 intervals before end"
             },
             "required": false,
@@ -4803,6 +4808,7 @@
                 "null"
               ],
               "minimum": 0,
+              "maximum": 253402300799,
               "description": "Unix timestamp (seconds); defaults to now"
             },
             "required": false,

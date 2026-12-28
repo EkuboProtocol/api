@@ -22,6 +22,7 @@ import { getTokenByAddress } from "../meta/tokens";
 import {
   MAX_HISTORY_DURATION_SECONDS,
   MAX_HISTORY_POINTS,
+  MAX_TIMESTAMP_SECONDS,
 } from "./historyRange";
 
 const PriceHistoryPointType = z.object({
@@ -315,6 +316,7 @@ export const GetPairPriceHistory = defineRoute(
           .number()
           .int()
           .min(0)
+          .max(MAX_TIMESTAMP_SECONDS)
           .optional()
           .describe(
             `Unix timestamp (seconds) of the start of the range${DEFAULT_START_DESCRIPTION}`,
@@ -323,6 +325,7 @@ export const GetPairPriceHistory = defineRoute(
           .number()
           .int()
           .min(0)
+          .max(MAX_TIMESTAMP_SECONDS)
           .optional()
           .describe(
             `Unix timestamp (seconds) of the end of the range${DEFAULT_END_DESCRIPTION}`,
@@ -509,6 +512,7 @@ export const GetPairOhlcHistory = defineRoute(
           .number()
           .int()
           .min(0)
+          .max(MAX_TIMESTAMP_SECONDS)
           .optional()
           .describe(
             `Unix timestamp (seconds) of the first bucket${DEFAULT_START_DESCRIPTION}`,
@@ -517,6 +521,7 @@ export const GetPairOhlcHistory = defineRoute(
           .number()
           .int()
           .min(0)
+          .max(MAX_TIMESTAMP_SECONDS)
           .optional()
           .describe(
             `Unix timestamp (seconds) of the last bucket${DEFAULT_END_DESCRIPTION}`,
@@ -957,12 +962,14 @@ export const GetPoolPriceHistory = defineRoute(
           .number()
           .int()
           .min(0)
+          .max(MAX_TIMESTAMP_SECONDS)
           .optional()
           .describe(`Unix timestamp (seconds)${DEFAULT_START_DESCRIPTION}`),
         end: z.coerce
           .number()
           .int()
           .min(0)
+          .max(MAX_TIMESTAMP_SECONDS)
           .optional()
           .describe(`Unix timestamp (seconds)${DEFAULT_END_DESCRIPTION}`),
       }),
