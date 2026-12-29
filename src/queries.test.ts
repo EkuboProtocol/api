@@ -134,6 +134,28 @@ describe("createQueries", () => {
   });
 });
 
+describe("getVolumeWeightedPrice", () => {
+  async function prices(total: string, k_volume: string) {
+    server = await startFakePostgres({ rows: [{ total, k_volume }] });
+    const queries = await createQueries(envFor(server.url));
+    return Promise.all([
+      queries.getVolumeWeightedPrice({ baseToken: 1n, quoteToken: 2n }),
+      queries.getVolumeWeightedPrice({ baseToken: 2n, quoteToken: 1n }),
+    ]);
+  }
+
+  test("prices either token in the other", async () => {
+    expect(await prices("40", "10")).toEqual([
+      { price: 4, k_volume: 10n },
+      { price: 0.25, k_volume: 10n },
+    ]);
+  });
+
+  test("has no price for hours without volume", async () => {
+    expect(await prices("9", "0")).toEqual([null, null]);
+  });
+});
+
 describe("getPositionsByAddress", () => {
   const pagination = { page: 1, pageSize: 10 };
 
