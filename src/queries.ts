@@ -2519,7 +2519,8 @@ ORDER BY po.token_id DESC
 
     const { total, k_volume } = rows[0];
 
-    if (!total || !k_volume) return null;
+    // Amounts that round to zero on one side leave a total, but no volume and no price.
+    if (!total || !k_volume || BigInt(k_volume) === 0n) return null;
 
     const price =
       baseToken < quoteToken
