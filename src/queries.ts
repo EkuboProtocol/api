@@ -1,6 +1,7 @@
 import postgres, { type Fragment, type Sql } from "postgres";
 import { Env } from "./env";
 import {
+  pairSwaps,
   queryHourlyPairOhlcHistory,
   queryHourlyPairPriceHistory,
   usesHourlyPairHistory,
@@ -2538,7 +2539,6 @@ ORDER BY po.token_id DESC
       intervalSeconds,
       delta0Threshold = 0n,
       delta1Threshold = 0n,
-      chainId = null,
     } = request;
     if (token0 >= token1) throw new Error("invalid token0 and token1");
     if (usesHourlyPairHistory(request)) {
@@ -2546,39 +2546,28 @@ ORDER BY po.token_id DESC
     }
 
     const rows = await this.sql<PairPriceHistoryRow[]>`
-      SELECT date_bin(
+      WITH pair_swaps AS (
+        SELECT date_bin(
                  ${intervalSeconds} * INTERVAL '1 sec',
-                 swaps.block_time,
+                 block_time,
                  '2000-01-01 00:00:00'::TIMESTAMP WITHOUT TIME ZONE
                ) AS start,
-             SUM(swaps.delta1 * swaps.delta1) /
-             SUM(ABS(swaps.delta0 * swaps.delta1)) AS vwap,
-             MIN(
+               ABS(delta0 * delta1) AS k_volume,
+               delta1 * delta1      AS total,
                CASE
-                 WHEN ABS(swaps.delta0) > ${delta0Threshold.toString()} AND ABS(swaps.delta1) > ${delta1Threshold.toString()}
-                   THEN ABS(swaps.delta1 / swaps.delta0)
-               END
-             ) AS min,
-             MAX(
-               CASE
-                 WHEN ABS(swaps.delta0) > ${delta0Threshold.toString()} AND ABS(swaps.delta1) > ${delta1Threshold.toString()}
-                   THEN ABS(swaps.delta1 / swaps.delta0)
-               END
-             ) AS max,
-             SUM(ABS(swaps.delta1 * swaps.delta0)) AS k_volume
-      FROM swaps
-               JOIN pool_keys ON swaps.pool_key_id = pool_keys.pool_key_id
-      WHERE pool_keys.token0 = ${token0.toString()}
-        AND pool_keys.token1 = ${token1.toString()}
-        AND swaps.block_time BETWEEN ${start} AND ${end}
-        AND swaps.delta0 != 0
-        AND swaps.delta1 != 0
-        -- pool_key_id is globally unique (pool_keys_pkey), so the join to a
-        -- chain-filtered pool_keys row already determines the swap's chain. A
-        -- swaps.chain_id predicate would exclude nothing, and because chain_id
-        -- is not in swaps_pool_key_id_block_time_ohlc_idx it would force the
-        -- heap fetch back and defeat the index-only scan.
-        AND pool_keys.chain_id = COALESCE(${chainId ?? null}, pool_keys.chain_id)
+                 WHEN ABS(delta0) > ${delta0Threshold.toString()} AND ABS(delta1) > ${delta1Threshold.toString()}
+                   THEN ABS(delta1 / delta0)
+               END AS price
+        FROM (${pairSwaps(this.sql, request, this.sql`block_time BETWEEN ${start} AND ${end}`)}) s
+        -- Keeps the columns above from being calculated once per use below.
+        OFFSET 0
+      )
+      SELECT start,
+             SUM(total) / SUM(k_volume) AS vwap,
+             MIN(price) AS min,
+             MAX(price) AS max,
+             SUM(k_volume) AS k_volume
+      FROM pair_swaps
       GROUP BY start
       ORDER BY start
     `;
@@ -2614,7 +2603,6 @@ ORDER BY po.token_id DESC
       intervalSeconds,
       delta0Threshold = 0n,
       delta1Threshold = 0n,
-      chainId = null,
     } = request;
     if (token0 >= token1) throw new Error("invalid token0 and token1");
     if (usesHourlyPairHistory(request)) {
@@ -2625,26 +2613,18 @@ ORDER BY po.token_id DESC
       WITH qualifying_swaps AS (
         SELECT date_bin(
                  ${intervalSeconds} * INTERVAL '1 sec',
-                 swaps.block_time,
+                 block_time,
                  '2000-01-01 00:00:00'::TIMESTAMP WITHOUT TIME ZONE
                ) AS start,
-               swaps.block_time,
-               swaps.event_id,
-               ABS(swaps.delta1 / swaps.delta0) AS price,
-               ABS(swaps.delta0)                AS volume0,
-               ABS(swaps.delta1)                AS volume1
-        FROM swaps
-                 JOIN pool_keys ON swaps.pool_key_id = pool_keys.pool_key_id
-        WHERE pool_keys.token0 = ${token0.toString()}
-          AND pool_keys.token1 = ${token1.toString()}
-          AND swaps.block_time BETWEEN ${start} AND ${end}
-          AND swaps.delta0 != 0
-          AND swaps.delta1 != 0
-          AND ABS(swaps.delta0) > ${delta0Threshold.toString()}
-          AND ABS(swaps.delta1) > ${delta1Threshold.toString()}
-          -- See getPriceHistory: pool_key_id is globally unique, so filtering
-          -- swaps.chain_id is redundant and would defeat the index-only scan.
-          AND pool_keys.chain_id = COALESCE(${chainId ?? null}, pool_keys.chain_id)
+               block_time,
+               event_id,
+               ABS(delta1 / delta0) AS price,
+               ABS(delta0)          AS volume0,
+               ABS(delta1)          AS volume1
+        FROM (${pairSwaps(this.sql, request, this.sql`block_time BETWEEN ${start} AND ${end}`)}) s
+        WHERE ABS(delta0) > ${delta0Threshold.toString()}
+          AND ABS(delta1) > ${delta1Threshold.toString()}
+        OFFSET 0
       ), bucketed AS (
         SELECT start,
                ARRAY_AGG(price ORDER BY block_time ASC, event_id ASC) AS prices,

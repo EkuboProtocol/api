@@ -24,6 +24,7 @@ describe.skipIf(!url)("pair chart PostgreSQL contract", () => {
       SET timezone = 'UTC';
       CREATE TEMP TABLE pool_keys (pool_key_id int8 PRIMARY KEY, chain_id int8, token0 numeric, token1 numeric);
       CREATE TEMP TABLE swaps (pool_key_id int8, event_id int8, block_time timestamptz, delta0 numeric, delta1 numeric);
+      CREATE TEMP TABLE ignored_swap_prices (chain_id int8, token0 numeric, token1 numeric, block_time timestamptz, event_id int8);
       CREATE TEMP TABLE hourly_price_data (
         chain_id int8, token0 numeric, token1 numeric, hour timestamptz, k_volume numeric,
         total numeric, min_price numeric, max_price numeric, open_price numeric,
@@ -42,7 +43,17 @@ describe.skipIf(!url)("pair chart PostgreSQL contract", () => {
         (1, 2, '2000-01-01 00:20Z', -20, 60),
         (1, 3, '2000-01-01 06:00Z', -5, 35),
         (1, 4, '2000-01-01 06:20Z', -10, 80),
-        (2, 5, '2000-01-01 06:00Z', -10, 990);
+        (2, 5, '2000-01-01 06:00Z', -10, 990),
+        -- Pushed the pool away and back within one block.
+        (1, 6, '2000-01-01 00:20Z', 1000, -1),
+        (1, 7, '2000-01-01 00:20Z', -1000, 1),
+        (1, 8, '2000-01-01 06:00Z', 1000, -1);
+      INSERT INTO ignored_swap_prices VALUES
+        (1, 10, 20, '2000-01-01 00:20Z', 6),
+        (1, 10, 20, '2000-01-01 00:20Z', 7),
+        (1, 10, 20, '2000-01-01 06:00Z', 8),
+        -- Another chain's swap with the same event id does not matter.
+        (2, 10, 20, '2000-01-01 00:20Z', 1);
     `);
   });
 
@@ -108,6 +119,18 @@ describe.skipIf(!url)("pair chart PostgreSQL contract", () => {
       3,
       "2",
     ]);
+  });
+
+  test("leaves ignored prices out of raw averages", async () => {
+    const [row] = await queries.getPriceHistory({
+      ...request,
+      end: at(3599),
+      intervalSeconds: 60,
+    });
+    expect([Number(row.vwap), Number(row.min), Number(row.max)]).toEqual([
+      2.857142857142857, 2, 3,
+    ]);
+    expect(row.k_volume).toBe("1400");
   });
 
   test.each([60, 5400])(
